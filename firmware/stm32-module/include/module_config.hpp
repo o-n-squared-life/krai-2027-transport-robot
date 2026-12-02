@@ -5,9 +5,16 @@
 
 namespace slave_cfg {
 
-// --- Pin Identifikasi Modul (pull-up internal; jumper ke GND = bit 1) ---
-constexpr uint8_t kPinIdBit0 = PA0;  // TBD: sesuaikan dengan PCB/wiring
-constexpr uint8_t kPinIdBit1 = PA1;  // TBD: sesuaikan dengan PCB/wiring
+    // Ganti kPinIdBit0 & kPinIdBit1 menjadi:
+constexpr uint8_t kPinIdBit0 = PB12;  // pull-up internal; jumper ke GND = bit 1
+constexpr uint8_t kPinIdBit1 = PB13;
+    
+    // Tambahkan pin I2C2 AS5600:
+constexpr uint32_t kAs5600Sda = PB11;
+constexpr uint32_t kAs5600Scl = PB10;
+    
+    // Tambahkan skala encoder drive (TBD: ukur fisik jumlah tick 4x per 1 putaran roda):
+constexpr float kDriveTicksPerRev = 1000.0f;
 
 // --- Pin UART ke Teensy (Serial1 remap PB7/PB6) ---
 constexpr uint32_t kUartRxPin = PB7;

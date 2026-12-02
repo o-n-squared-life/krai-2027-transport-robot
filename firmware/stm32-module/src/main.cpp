@@ -1,22 +1,37 @@
 #include <Arduino.h>
 #include <cmath>
-#include <cstring>
+#include <cstdint>
 
 #include <tr/kinematics.hpp>
 #include <tr/protocol.hpp>
 #include "module_config.hpp"
 
+#include "as5600_driver.hpp"
+#include "encoder_tim2.hpp"
+
 #define TEENSY_SERIAL Serial1
 
 namespace {
 
-uint8_t g_module_id = 0;
+constexpr uint8_t kFbHomedBit = 0x80;
+constexpr uint8_t kFbFaultMask = 0x7F;
+
+uint8_t g_module_idx = 0;      // 0..2 untuk indeks array kModules
+uint8_t g_wire_module_id = 1;  // 1..3 untuk field Packet::module_id
 slave_cfg::PerModuleParams g_params{};
 
+slave_hw::As5600Driver g_as5600(slave_cfg::kAs5600Sda, slave_cfg::kAs5600Scl);
+slave_hw::DriveEncoderTim2 g_drive_enc;
+int32_t g_prev_drive_ticks = 0;
+uint8_t g_sensor_err_count = 0;
+
 tr::StreamParser g_parser;
-tr::ModuleCommand g_cmd{0.0f, 0.0f, tr::kCmdNone};
+uint32_t g_active_session = 1;
+uint32_t g_last_rx_seq = 0;
+uint8_t g_cmd_flags = tr::kCmdNone;
+bool g_has_cmd = false;
 uint32_t g_last_cmd_ms = 0;
-uint8_t g_tx_seq = 0;
+uint32_t g_tx_seq = 0;
 
 // State kontrol
 float g_target_steer_rad = 0.0f;
@@ -24,8 +39,10 @@ float g_target_drive_mps = 0.0f;
 float g_measured_steer_rad = 0.0f;
 float g_measured_drive_mps = 0.0f;
 int32_t g_drive_ticks = 0;
+
+// Pengaman: tetap false sampai driver AS5600/encoder steering terpasang
 bool g_homed = false;
-uint8_t g_fault = tr::kFaultNone;
+uint8_t g_fault = tr::kFaultUnhomed;
 
 float g_steer_integral = 0.0f;
 float g_steer_prev_err = 0.0f;
@@ -47,60 +64,91 @@ void set_bts7960(uint8_t rpwm_pin, uint8_t lpwm_pin, float pwm) {
   }
 }
 
-// TODO: ganti dengan pembacaan AS5600 + encoder kuadratur 4x
 float read_steer_angle_rad() {
+  float rad = g_measured_steer_rad;
+  if (g_as5600.read_angle_rad(g_params.as5600_zero_rad, g_params.steer_dir, rad)) {
+    g_sensor_err_count = 0;
+    return rad;
+  }
+  // Jika I2C gagal 5x berturut-turut -> fault sensor & hentikan gerak
+  if (++g_sensor_err_count >= 5) {
+    g_homed = false;
+    g_fault = tr::kFaultSensor;
+  }
   return g_measured_steer_rad;
 }
 
-// TODO: ganti dengan pembacaan hardware timer 4x encoder drive
-float read_drive_speed_mps(float /*dt_s*/) {
-  return g_measured_drive_mps;
+float read_drive_speed_mps(float dt_s) {
+  const int8_t enc_sign = (g_params.drive_dir >= 0.0f) ? 1 : -1;
+  g_drive_ticks = g_drive_enc.update(enc_sign);
+  if (dt_s <= 0.0f) return 0.0f;
+
+  const int32_t dticks = g_drive_ticks - g_prev_drive_ticks;
+  g_prev_drive_ticks = g_drive_ticks;
+  const float rev_per_s =
+      (static_cast<float>(dticks) / slave_cfg::kDriveTicksPerRev) / dt_s;
+  return rev_per_s * (tr::kPi * slave_cfg::kWheelDiameterM);
 }
 
 void process_uart_rx(uint32_t now_ms) {
-  tr::StreamParser::Frame frame{};
+  tr::Packet pkt{};
   while (TEENSY_SERIAL.available() > 0) {
     const uint8_t b = static_cast<uint8_t>(TEENSY_SERIAL.read());
-    if (g_parser.feed(b, frame)) {
-      if (frame.type == tr::MsgType::kModuleCommand &&
-          frame.length == sizeof(tr::ModuleCommand)) {
-        std::memcpy(&g_cmd, frame.payload, sizeof(g_cmd));
-        g_last_cmd_ms = now_ms;
+    if (!g_parser.feed(b, pkt)) {
+      continue;
+    }
+    if (pkt.type != tr::MsgType::kModuleCommand ||
+        pkt.module_id != g_wire_module_id) {
+      continue;
+    }
 
-        if (g_cmd.flags & tr::kCmdClearFault) {
-          g_fault = tr::kFaultNone;
-        }
-        if (g_cmd.flags & tr::kCmdEnable) {
-          g_target_steer_rad = tr::wrap_angle(g_cmd.steer_rad);
-          g_target_drive_mps = g_cmd.drive_mps;
-        } else {
-          // Disable -> drive 0, steering hold sudut terakhir
-          g_target_drive_mps = 0.0f;
-        }
-      }
+    // Tolak replay/duplikat pada session yang sama; terima session baru saat Master reboot
+    if (g_has_cmd && pkt.session == g_active_session &&
+        pkt.seq <= g_last_rx_seq) {
+      continue;
+    }
+
+    g_active_session = pkt.session;
+    g_last_rx_seq = pkt.seq;
+    g_cmd_flags = pkt.flags;
+    g_has_cmd = true;
+    g_last_cmd_ms = now_ms;
+
+    if (pkt.flags & tr::kCmdClearFault) {
+      g_fault = g_homed ? tr::kFaultNone : tr::kFaultUnhomed;
+    }
+
+    if (pkt.flags & tr::kCmdEnable) {
+      g_target_steer_rad = tr::wrap_angle(pkt.steer_rad);
+      g_target_drive_mps = pkt.drive_mps;
+    } else {
+      // Disable -> drive 0, steering hold sudut terakhir
+      g_target_drive_mps = 0.0f;
     }
   }
 }
 
-void send_feedback() {
-  tr::ModuleFeedback fb{};
+void send_feedback(uint32_t now_ms) {
+  tr::Packet fb{};
+  fb.type = tr::MsgType::kModuleFeedback;
+  fb.module_id = g_wire_module_id;
+  fb.flags = (g_homed ? kFbHomedBit : 0) | (g_fault & kFbFaultMask);
+  fb.session = g_active_session;
+  fb.seq = ++g_tx_seq;
+  fb.time_ms = now_ms;
   fb.steer_rad = g_measured_steer_rad;
   fb.drive_mps = g_measured_drive_mps;
   fb.drive_ticks = g_drive_ticks;
-  fb.homed = g_homed ? 1 : 0;
-  fb.fault = g_fault;
 
-  uint8_t wire[64]{};
-  const size_t n = tr::encode_frame(tr::MsgType::kModuleFeedback, g_tx_seq++,
-                                    &fb, sizeof(fb), wire, sizeof(wire));
-  if (n > 0) {
-    TEENSY_SERIAL.write(wire, n);
+  tr::EncodedFrame wire{};
+  if (tr::encode_packet(fb, wire)) {
+    TEENSY_SERIAL.write(wire.bytes, wire.size);
   }
 }
 
 void run_steer_loop(float dt_s, bool allow_motion) {
   g_measured_steer_rad = read_steer_angle_rad();
-  if (!allow_motion) {
+  if (!allow_motion || dt_s <= 0.0f) {
     g_steer_integral = 0.0f;
     set_bts7960(slave_cfg::kSteerRpwm, slave_cfg::kSteerLpwm, 0.0f);
     return;
@@ -128,7 +176,7 @@ void run_drive_loop(float dt_s, bool allow_motion) {
     return;
   }
 
-  // Feedforward proporsional sementara (nanti tambah kS/kV/kA + PI setelah encoder drive terpasang)
+  // Feedforward proporsional sementara (tambah kS/kV/kA + PI setelah encoder drive terpasang)
   const float pwm =
       (g_target_drive_mps / slave_cfg::kMaxWheelMps) * 255.0f * g_params.drive_dir;
   set_bts7960(slave_cfg::kDriveRpwm, slave_cfg::kDriveLpwm, pwm);
@@ -137,8 +185,9 @@ void run_drive_loop(float dt_s, bool allow_motion) {
 }  // namespace
 
 void setup() {
-  g_module_id = slave_cfg::read_module_id();
-  g_params = slave_cfg::kModules[g_module_id];
+  g_module_idx = slave_cfg::read_module_id();
+  g_wire_module_id = static_cast<uint8_t>(g_module_idx + 1);
+  g_params = slave_cfg::kModules[g_module_idx];
 
   pinMode(slave_cfg::kSteerRpwm, OUTPUT);
   pinMode(slave_cfg::kSteerLpwm, OUTPUT);
@@ -151,8 +200,19 @@ void setup() {
   TEENSY_SERIAL.setTx(slave_cfg::kUartTxPin);
   TEENSY_SERIAL.begin(slave_cfg::kUartBaud);
 
-  // TODO: inisialisasi I2C AS5600 dan set g_homed = true setelah pembacaan valid
-  g_homed = true;
+  g_drive_enc.begin();
+  g_as5600.begin();
+  
+  float init_rad = 0.0f;
+  if (g_as5600.read_angle_rad(g_params.as5600_zero_rad, g_params.steer_dir, init_rad)) {
+    g_measured_steer_rad = init_rad;
+    g_target_steer_rad = init_rad;
+    g_homed = true;
+    g_fault = tr::kFaultNone;
+  } else {
+    g_homed = false;
+    g_fault = tr::kFaultSensor;
+  }
 }
 
 void loop() {
@@ -161,14 +221,18 @@ void loop() {
 
   process_uart_rx(now_ms);
 
-  const bool link_stale = (now_ms - g_last_cmd_ms) > tr::kWatchdogTimeoutMs;
+  const bool link_stale =
+      !g_has_cmd || ((now_ms - g_last_cmd_ms) > tr::kWatchdogTimeoutMs);
   if (link_stale) {
     g_target_drive_mps = 0.0f;  // drive = 0, steering hold sudut terakhir
-    g_fault = tr::kFaultWatchdog;
+    if (g_homed) {
+      g_fault = tr::kFaultWatchdog;
+    }
   }
 
-  const bool enable_drive = !link_stale && g_homed && (g_cmd.flags & tr::kCmdEnable);
-  const bool enable_steer = g_homed && (g_cmd.flags & tr::kCmdEnable);
+  const bool enable_drive =
+      !link_stale && g_homed && ((g_cmd_flags & tr::kCmdEnable) != 0);
+  const bool enable_steer = g_homed && ((g_cmd_flags & tr::kCmdEnable) != 0);
 
   // Loop steering 500 Hz (2000 us)
   static uint32_t last_steer_us = 0;
@@ -184,6 +248,6 @@ void loop() {
     const float dt_s = (now_us - last_drive_us) * 1e-6f;
     last_drive_us = now_us;
     run_drive_loop(dt_s, enable_drive);
-    send_feedback();
+    send_feedback(now_ms);
   }
 }

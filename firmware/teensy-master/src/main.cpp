@@ -1,7 +1,7 @@
 #include <Arduino.h>
 #include <USBHost_t36.h>
 #include <cmath>
-#include <cstring>
+#include <cstdint>
 
 #include <tr/gripper_fsm.hpp>
 #include <tr/kinematics.hpp>
@@ -12,21 +12,28 @@
 
 namespace {
 
+// Set false sementara hanya jika sedang uji bench 1 modul saja
+constexpr bool kRequireAllModulesOnline = true;
+constexpr uint8_t kFbHomedBit = 0x80;
+constexpr uint8_t kFbFaultMask = 0x7F;
+
 // --- USB Host Joystick ---
 USBHost g_usb;
 USBHub g_hub1(g_usb);
 USBHIDParser g_hid1(g_usb);
 JoystickController g_joy(g_usb);
 
-// --- 3 UART ke Modul STM32 ---
+// --- 3 UART ke Modul STM32 (Indeks 0..2 -> module_id 1..3) ---
 HardwareSerial* const kModulePorts[3] = {&Serial5, &Serial4, &Serial3};
 
 // --- Domain & Protokol Swerve ---
 tr::SwerveKinematics3 g_kinematics(master_cfg::kModuleGeom);
 tr::StreamParser g_parsers[3];
-tr::ModuleFeedback g_feedback[3]{};
+tr::Packet g_feedback[3]{};
+bool g_has_fb[3] = {false, false, false};
 uint32_t g_last_fb_ms[3] = {0, 0, 0};
-uint8_t g_tx_seq[3] = {0, 0, 0};
+uint32_t g_tx_seq[3] = {0, 0, 0};
+uint32_t g_session_id = 1;
 
 // --- Gripper Motor & Stub Lift ---
 master_hw::MotorGripperAdapter g_gripper_hw({
@@ -62,14 +69,17 @@ float normalize_axis(int raw) {
 }
 
 void poll_module_feedback(uint32_t now_ms) {
-  tr::StreamParser::Frame frame{};
+  tr::Packet pkt{};
   for (int i = 0; i < 3; ++i) {
+    const uint8_t expected_id = static_cast<uint8_t>(i + 1);
     while (kModulePorts[i]->available() > 0) {
       const uint8_t b = static_cast<uint8_t>(kModulePorts[i]->read());
-      if (g_parsers[i].feed(b, frame)) {
-        if (frame.type == tr::MsgType::kModuleFeedback &&
-            frame.length == sizeof(tr::ModuleFeedback)) {
-          std::memcpy(&g_feedback[i], frame.payload, sizeof(tr::ModuleFeedback));
+      if (g_parsers[i].feed(b, pkt)) {
+        if (pkt.type == tr::MsgType::kModuleFeedback &&
+            pkt.module_id == expected_id &&
+            pkt.session == g_session_id) {
+          g_feedback[i] = pkt;
+          g_has_fb[i] = true;
           g_last_fb_ms[i] = now_ms;
         }
       }
@@ -77,17 +87,36 @@ void poll_module_feedback(uint32_t now_ms) {
   }
 }
 
-void send_module_cmd(int idx, const tr::ModuleTarget& target, uint8_t flags) {
-  tr::ModuleCommand cmd{};
-  cmd.steer_rad = target.steer_rad;
-  cmd.drive_mps = target.speed_mps;
-  cmd.flags = flags;
+bool are_modules_healthy(uint32_t now_ms) {
+  if (!kRequireAllModulesOnline) {
+    return true;
+  }
+  for (int i = 0; i < 3; ++i) {
+    if (!g_has_fb[i]) return false;
+    if ((now_ms - g_last_fb_ms[i]) > tr::kWatchdogTimeoutMs) return false;
+    const bool homed = (g_feedback[i].flags & kFbHomedBit) != 0;
+    const uint8_t fault = g_feedback[i].flags & kFbFaultMask;
+    if (!homed || fault != tr::kFaultNone) return false;
+  }
+  return true;
+}
 
-  uint8_t wire[64]{};
-  const size_t n = tr::encode_frame(tr::MsgType::kModuleCommand, g_tx_seq[idx]++,
-                                    &cmd, sizeof(cmd), wire, sizeof(wire));
-  if (n > 0) {
-    kModulePorts[idx]->write(wire, n);
+void send_module_cmd(int idx, const tr::ModuleTarget& target, uint8_t flags,
+                     uint32_t now_ms) {
+  tr::Packet pkt{};
+  pkt.type = tr::MsgType::kModuleCommand;
+  pkt.module_id = static_cast<uint8_t>(idx + 1);
+  pkt.flags = flags;
+  pkt.session = g_session_id;
+  pkt.seq = ++g_tx_seq[idx];
+  pkt.time_ms = now_ms;
+  pkt.steer_rad = target.steer_rad;
+  pkt.drive_mps = target.speed_mps;
+  pkt.drive_ticks = 0;
+
+  tr::EncodedFrame wire{};
+  if (tr::encode_packet(pkt, wire)) {
+    kModulePorts[idx]->write(wire.bytes, wire.size);
   }
 }
 
@@ -97,6 +126,9 @@ void setup() {
   Serial.begin(115200);
   pinMode(master_cfg::kPinEstopSense, INPUT_PULLUP);
   g_gripper_hw.begin();
+
+  // Pastikan session_id selalu != 0
+  g_session_id = micros() | 1u;
 
   for (int i = 0; i < 3; ++i) {
     kModulePorts[i]->begin(master_cfg::kUartBaud);
@@ -125,7 +157,7 @@ void loop() {
     g_estop_latched = true;
   }
 
-  // 2. Baca joystick (jika terputus -> netral & aman)
+  // 2. Baca joystick (pakai operator bool untuk status koneksi USB fisik)
   tr::Twist2D twist{0.0f, 0.0f, 0.0f};
   const bool joy_connected = static_cast<bool>(g_joy);
   bool stick_neutral = true;
@@ -144,7 +176,8 @@ void loop() {
 
     stick_neutral = (nx == 0.0f && ny == 0.0f && nw == 0.0f);
     buttons = g_joy.getButtons();
-    rearm_pressed = edge_pressed(buttons, g_prev_buttons, master_cfg::kBtnRearmMask);
+    rearm_pressed =
+        edge_pressed(buttons, g_prev_buttons, master_cfg::kBtnRearmMask);
   }
 
   // 3. Prosedur Re-Arm: E-Stop lepas + stick netral + tombol re-arm ditekan
@@ -155,15 +188,17 @@ void loop() {
 
   // 4. Kontrol Gripper
   if (g_estop_latched) {
-      g_gripper_fsm.trigger_retry(now_ms);
-      g_gripper_hw.stop();
+    // Batalkan aksi aktif di FSM agar tidak selesai palsu setelah re-arm
+    g_gripper_fsm.trigger_retry(now_ms);
+    g_gripper_hw.stop();
   } else {
     const bool chassis_stationary =
         (std::fabs(twist.vx) < 1e-3f && std::fabs(twist.vy) < 1e-3f &&
          std::fabs(twist.wz) < 1e-3f);
+    const bool r1_held =
+        joy_connected && ((buttons & master_cfg::kBtnR1Mask) != 0);
     const bool handover_chord =
-        joy_connected && ((buttons & master_cfg::kBtnR1Mask) != 0) &&
-        ((buttons & master_cfg::kBtnRightActionMask) != 0);
+        r1_held && ((buttons & master_cfg::kBtnRightActionMask) != 0);
 
     tr::GripperContext gctx{};
     // Di MVP manual (tanpa lokalisasi lapangan), izin zona dikonfirmasi operator
@@ -185,8 +220,8 @@ void loop() {
       } else if (edge_pressed(buttons, g_prev_buttons,
                               master_cfg::kBtnReleaseBlockMask)) {
         g_gripper_fsm.request_release_block(now_ms, gctx);
-      } else if (edge_pressed(buttons, g_prev_buttons,
-                              master_cfg::kBtnPickMustikaMask)) {
+      } else if (!r1_held && edge_pressed(buttons, g_prev_buttons,
+                                          master_cfg::kBtnPickMustikaMask)) {
         g_gripper_fsm.request_pick_mustika(now_ms);
       }
     }
@@ -211,10 +246,11 @@ void loop() {
       g_feedback[2].steer_rad,
   };
 
+  const bool modules_ok = are_modules_healthy(now_ms);
   tr::ModuleTarget targets[3]{};
   uint8_t cmd_flags = tr::kCmdNone;
 
-  if (!g_estop_latched && joy_connected) {
+  if (!g_estop_latched && joy_connected && modules_ok) {
     g_kinematics.inverse(twist, current_steer, targets, master_cfg::kMaxWheelMps);
     cmd_flags = tr::kCmdEnable;
     if (g_request_clear_fault) {
@@ -227,9 +263,13 @@ void loop() {
       targets[i].speed_mps = 0.0f;
       targets[i].steer_rad = current_steer[i];
     }
+    if (!g_estop_latched && g_request_clear_fault) {
+      cmd_flags |= tr::kCmdClearFault;
+      g_request_clear_fault = false;
+    }
   }
 
   for (int i = 0; i < 3; ++i) {
-    send_module_cmd(i, targets[i], cmd_flags);
+    send_module_cmd(i, targets[i], cmd_flags, now_ms);
   }
 }
