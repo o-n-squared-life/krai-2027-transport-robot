@@ -1,0 +1,37 @@
+# FIXTURE SINTETIS untuk test native. Bukan kalibrasi robot.
+version: 1
+synthetic: true
+
+geometry:
+  verified: true
+  wheel_diameter_m: 0.0985
+  modules:                # posisi dari pusat rotasi, REP-103 (+x maju, +y kiri)
+    - {x_m: 0.25, y_m: 0.0}
+    - {x_m: -0.125, y_m: 0.21650635}
+    - {x_m: -0.125, y_m: -0.21650635}
+
+limits:
+  verified: true
+  max_vx_mps: 1.5
+  max_vy_mps: 1.5
+  max_wz_radps: 2.5
+  max_wheel_mps: 2.5
+
+sensors:
+  verified: true
+  drive_ticks_per_rev: 1000      # hitungan 4x per 1 putaran roda
+  steer_sensor: as5600_only      # hybrid belum didukung firmware
+  as5600_only_validated: true
+
+modules:                 # tanda sensor dan motor SENGAJA dipisah
+  verified: true
+  list:
+    - {as5600_zero_rad: 0.0, steer_sensor_sign: 1, steer_motor_sign: 1, drive_encoder_sign: 1, drive_motor_sign: 1}
+    - {as5600_zero_rad: 0.0, steer_sensor_sign: 1, steer_motor_sign: 1, drive_encoder_sign: 1, drive_motor_sign: 1}
+    - {as5600_zero_rad: 0.0, steer_sensor_sign: 1, steer_motor_sign: 1, drive_encoder_sign: 1, drive_motor_sign: 1}
+
+gains:
+  verified: true
+  steer_kp: 180.0
+  steer_ki: 0.0
+  steer_kd: 2.0

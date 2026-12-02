@@ -1,0 +1,38 @@
+# Parameter kendali dalam SI (m, m/s, rad, rad/s). Nilai awal disalin dari
+# header firmware dan BELUM diukur.
+version: 1
+synthetic: false
+
+geometry:
+  verified: false
+  wheel_diameter_m: 0.0985
+  modules:                # posisi dari pusat rotasi, REP-103 (+x maju, +y kiri)
+    - {x_m: 0.25, y_m: 0.0}
+    - {x_m: -0.125, y_m: 0.21650635}
+    - {x_m: -0.125, y_m: -0.21650635}
+
+limits:
+  verified: false
+  max_vx_mps: 1.5
+  max_vy_mps: 1.5
+  max_wz_radps: 2.5
+  max_wheel_mps: 2.5
+
+sensors:
+  verified: false
+  drive_ticks_per_rev: 1000      # hitungan 4x per 1 putaran roda
+  steer_sensor: as5600_only      # hybrid belum didukung firmware
+  as5600_only_validated: false
+
+modules:                 # tanda sensor dan motor SENGAJA dipisah
+  verified: false
+  list:
+    - {as5600_zero_rad: TBD, steer_sensor_sign: TBD, steer_motor_sign: TBD, drive_encoder_sign: TBD, drive_motor_sign: TBD}
+    - {as5600_zero_rad: TBD, steer_sensor_sign: TBD, steer_motor_sign: TBD, drive_encoder_sign: TBD, drive_motor_sign: TBD}
+    - {as5600_zero_rad: TBD, steer_sensor_sign: TBD, steer_motor_sign: TBD, drive_encoder_sign: TBD, drive_motor_sign: TBD}
+
+gains:
+  verified: false
+  steer_kp: 180.0
+  steer_ki: 0.0
+  steer_kd: 2.0

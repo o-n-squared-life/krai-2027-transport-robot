@@ -67,3 +67,7 @@ vcpkg_installed/
 Testing/
 .cache/
 
+
+# PlatformIO dan Python
+.pio/
+__pycache__/

@@ -38,6 +38,10 @@ Last activity: 2026-11-28 — Verified four Phase 1 plans; software execution an
 
 Progress: [░░░░░░░░░░] 0%
 
+## Catatan 2026-12-03
+
+Rencana 01-02 disesuaikan ke struktur kode yang ada; lihat blok adaptation di 01-02-PLAN.md. Hasil Wave 1 di 01-01-SUMMARY tidak ada di repo, sehingga status "completed" Wave 1 belum bisa dibuktikan dari kode. Rencana 01-03 dan 01-04 masih memakai path lama.
+
 ## Accumulated Context
 
 ### Decisions
@@ -49,7 +53,7 @@ Progress: [░░░░░░░░░░] 0%
 ### Blockers/Concerns
 
 - Physical gates need confirmed pin and timer assignments, encoder scales, measured wheel geometry, lift-position feedback, loaded footprint and retention evidence. Native and simulation work can proceed with fixtures.
-- Firmware and ROS build gates are pending their phase deliverables. There are no PlatformIO environments, ROS packages, or test implementations yet.
+- Firmware and ROS build gates are pending their phase deliverables. PlatformIO environments and native tests exist but have not been run through pio; there are no ROS packages yet.
 
 ## Session Continuity
 

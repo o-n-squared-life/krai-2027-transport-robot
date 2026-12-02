@@ -1,7 +1,7 @@
-#include <cassert>
-#include <cstdio>
 
 #include <tr/link_safety.hpp>
+
+#include <unity.h>
 
 namespace {
 
@@ -65,19 +65,19 @@ struct Rig {
 };
 
 void test_gate_closes_on_stale_link() {
-  assert(tr::module_outputs_enabled(false, true, tr::kFaultNone, tr::kCmdEnable));
-  assert(!tr::module_outputs_enabled(true, true, tr::kFaultNone, tr::kCmdEnable));
-  assert(!tr::module_outputs_enabled(false, true, tr::kFaultWatchdog, tr::kCmdEnable));
-  assert(!tr::module_outputs_enabled(false, false, tr::kFaultNone, tr::kCmdEnable));
-  assert(!tr::module_outputs_enabled(false, true, tr::kFaultNone, tr::kCmdNone));
+  TEST_ASSERT_TRUE(tr::module_outputs_enabled(false, true, tr::kFaultNone, tr::kCmdEnable));
+  TEST_ASSERT_TRUE(!tr::module_outputs_enabled(true, true, tr::kFaultNone, tr::kCmdEnable));
+  TEST_ASSERT_TRUE(!tr::module_outputs_enabled(false, true, tr::kFaultWatchdog, tr::kCmdEnable));
+  TEST_ASSERT_TRUE(!tr::module_outputs_enabled(false, false, tr::kFaultNone, tr::kCmdEnable));
+  TEST_ASSERT_TRUE(!tr::module_outputs_enabled(false, true, tr::kFaultNone, tr::kCmdNone));
 }
 
 void test_boot_needs_rearm() {
   Rig r;
   r.run(20);
-  assert(!r.output);
+  TEST_ASSERT_TRUE(!r.output);
   r.arm();
-  assert(r.arming.state() == State::kArmed && r.output);
+  TEST_ASSERT_TRUE(r.arming.state() == State::kArmed && r.output);
 }
 
 void test_link_loss_then_rearm_recovers() {
@@ -85,13 +85,13 @@ void test_link_loss_then_rearm_recovers() {
   r.arm();
   r.link_up = false;
   r.run(30);
-  assert(!r.output);
-  assert(!r.arming.motion_allowed());
+  TEST_ASSERT_TRUE(!r.output);
+  TEST_ASSERT_TRUE(!r.arming.motion_allowed());
   r.link_up = true;
   r.run(50);
-  assert(!r.output);  // tidak jalan sendiri
+  TEST_ASSERT_TRUE(!r.output);  // tidak jalan sendiri
   r.arm();            // tanpa E-Stop: dulu macet di sini
-  assert(r.output && r.fault == tr::kFaultNone);
+  TEST_ASSERT_TRUE(r.output && r.fault == tr::kFaultNone);
 }
 
 void test_lost_fault_report_still_inhibits() {
@@ -102,7 +102,7 @@ void test_lost_fault_report_still_inhibits() {
   r.run(14);  // lebih dari watchdog
   r.link_up = true;
   r.step();
-  assert(!r.output);  // modul menolak Enable selama fault ter-latch
+  TEST_ASSERT_TRUE(!r.output);  // modul menolak Enable selama fault ter-latch
 }
 
 void test_feedback_loss_requires_rearm() {
@@ -110,60 +110,63 @@ void test_feedback_loss_requires_rearm() {
   r.arm();
   r.feedback_up = false;
   r.run(20);
-  assert(!r.arming.motion_allowed());
+  TEST_ASSERT_TRUE(!r.arming.motion_allowed());
   r.feedback_up = true;
   r.run(20);
-  assert(!r.arming.motion_allowed() && !r.output);
+  TEST_ASSERT_TRUE(!r.arming.motion_allowed() && !r.output);
 }
 
 void test_rearm_refusals() {
   Rig r;
   r.neutral = false;
   r.arm();
-  assert(r.arming.state() == State::kDisarmed);
+  TEST_ASSERT_TRUE(r.arming.state() == State::kDisarmed);
   r.neutral = true;
   r.estop = true;
   r.arm();
-  assert(r.arming.state() == State::kDisarmed);
+  TEST_ASSERT_TRUE(r.arming.state() == State::kDisarmed);
 
   Rig unhomed;
   unhomed.homed = false;
   unhomed.fault = tr::kFaultSensor;
   unhomed.step(true);
   unhomed.run(60);
-  assert(unhomed.arming.state() == State::kDisarmed && !unhomed.output);
+  TEST_ASSERT_TRUE(unhomed.arming.state() == State::kDisarmed && !unhomed.output);
 
   Rig moved;
   moved.step(true);
   moved.neutral = false;
   moved.step();
-  assert(moved.arming.state() == State::kDisarmed);
+  TEST_ASSERT_TRUE(moved.arming.state() == State::kDisarmed);
 }
 
 void test_bench_mode_can_clear_fault() {
   Rig r;
   r.require_modules = false;
   r.arm();
-  assert(r.output);
+  TEST_ASSERT_TRUE(r.output);
   r.link_up = false;
   r.run(30);
   r.link_up = true;
   r.run(5);
-  assert(!r.output);
+  TEST_ASSERT_TRUE(!r.output);
   r.arm();
-  assert(r.output);
+  TEST_ASSERT_TRUE(r.output);
 }
 
 }  // namespace
 
+void setUp() {}
+void tearDown() {}
+
 int main() {
-  test_gate_closes_on_stale_link();
-  test_boot_needs_rearm();
-  test_link_loss_then_rearm_recovers();
-  test_lost_fault_report_still_inhibits();
-  test_feedback_loss_requires_rearm();
-  test_rearm_refusals();
-  test_bench_mode_can_clear_fault();
-  std::printf("ALL LINK SAFETY TESTS PASSED\n");
-  return 0;
+  UNITY_BEGIN();
+  RUN_TEST(test_gate_closes_on_stale_link);
+  RUN_TEST(test_boot_needs_rearm);
+  RUN_TEST(test_link_loss_then_rearm_recovers);
+  RUN_TEST(test_lost_fault_report_still_inhibits);
+  RUN_TEST(test_feedback_loss_requires_rearm);
+  RUN_TEST(test_rearm_refusals);
+  RUN_TEST(test_bench_mode_can_clear_fault);
+  return UNITY_END();
 }
