@@ -107,6 +107,33 @@ void test_kinematics_rep103() {
   }
 }
 
+void test_forward_inverse_roundtrip() {
+  // Geometri sengaja tidak simetris
+  const tr::ModuleGeometry geom[3] = {
+      {0.30f, 0.02f, 0.0f}, {-0.12f, 0.24f, 0.0f}, {-0.18f, -0.19f, 0.0f}};
+  tr::SwerveKinematics3 kin(geom);
+  const float steer[3] = {0.0f, 0.0f, 0.0f};
+  const tr::Twist2D cases[] = {{1, 0, 0},  {-1, 0, 0},     {0, 1, 0},
+                               {0, -1, 0}, {0.7f, 0.7f, 0}, {0, 0, 2},
+                               {0, 0, -2}, {0.8f, -0.4f, 1.1f}};
+  for (const auto& in : cases) {
+    tr::ModuleTarget t[3]{};
+    kin.inverse(in, steer, t, 100.0f);
+    tr::Twist2D back{};
+    TEST_ASSERT_TRUE(kin.forward(t, back));
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, in.vx, back.vx);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, in.vy, back.vy);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, in.wz, back.wz);
+  }
+
+  const tr::ModuleGeometry same[3] = {{0.1f, 0.1f, 0.0f},
+                                      {0.1f, 0.1f, 0.0f},
+                                      {0.1f, 0.1f, 0.0f}};
+  tr::ModuleTarget t[3]{};
+  tr::Twist2D back{};
+  TEST_ASSERT_FALSE(tr::SwerveKinematics3(same).forward(t, back));
+}
+
 void test_gripper_interlocks_and_handover() {
   FakeActuator act;
   FakeLift lift;
@@ -180,6 +207,7 @@ int main() {
   UNITY_BEGIN();
   RUN_TEST(test_protocol_roundtrip_and_crc);
   RUN_TEST(test_kinematics_rep103);
+  RUN_TEST(test_forward_inverse_roundtrip);
   RUN_TEST(test_gripper_interlocks_and_handover);
   return UNITY_END();
 }
