@@ -1,7 +1,5 @@
 # Kontrak Serah-Terima TR–BR, Logika Lapangan & Footprint Dinamis
 
-**Status**: spesifikasi target repo implementasi baru; bukan bukti fitur sudah tersedia atau teruji. [Router/GSD](../AGENTS.md) menentukan workflow; [pemilik kontrak](DEV_SETUP.md#document-ownership) menentukan detail yang dibaca sesuai tugas. Semua placeholder fisik tetap **BELUM TERVERIFIKASI** sampai ada hasil ukur.
-
 Dokumen ini mendefinisikan logika pemrograman yang menjembatani aturan lapangan **ABU Robocon 2027 (Rulebook & Appendix V1.1)** dengan perilaku navigasi serta gripper **Transporter Robot (TR)**.
 
 Fokus utamanya mencakup empat hal kritis: koordinasi fisik TR–BR tanpa komunikasi elektronik, tata letak pelepasan objek di Transfer Area, mekanisme pencerminan sisi Merah/Biru, serta pemodelan *TF Tree* dan *footprint* dinamis.
@@ -85,8 +83,6 @@ $$\theta_{\text{blue}} = \text{wrap}_{[-180^\circ, 180^\circ]}(180^\circ - \thet
 Pelanggaran area pada ABU Robocon 2027 dinilai dari **proyeksi vertikal bagian mana pun dari robot** (termasuk gripper yang memanjang dan blok yang sedang dipegang). Sementara itu, ukuran TR berubah secara dinamis antara kondisi terlipat dan kondisi memanjang.
 
 ### 3.1 Hierarki *TF Tree* Baku (`tr_description`)
-
-Diagram berikut adalah tampilan konteks; **pemilik kontrak TF adalah [ICD §4](ICD_AND_PROTOCOLS.md)**. `gripper_link`/wheel frames tidak otomatis fixed jika joint bergerak; **KEPUTUSAN DIPERLUKAN** pada model joint dan sumber state aktual. Pagar standalone menggunakan state lokal Teensy, bukan menunggu `/tr/gripper/state` dari host.
 ```text
 map
  └── odom                      [Static TF atau Node Relokalisasi ToF/LiDAR opsional]

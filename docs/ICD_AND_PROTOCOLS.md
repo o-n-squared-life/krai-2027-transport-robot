@@ -1,7 +1,5 @@
 # Interface Control Document (ICD) & Protokol Komunikasi — Swerve TR
 
-**Status**: spesifikasi target repo implementasi baru; bukan bukti fitur sudah tersedia atau teruji. [Router/GSD](../AGENTS.md) menentukan workflow; [pemilik kontrak](DEV_SETUP.md#document-ownership) menentukan detail yang dibaca sesuai tugas. Semua placeholder fisik tetap **BELUM TERVERIFIKASI** sampai ada hasil ukur.
-
 Dokumen ini mengunci seluruh kontrak pertukaran data pada tiga batas komunikasi utama **Transporter Robot (TR)**:
 1. **Master (Teensy 4.1) $\leftrightarrow$ 3 Unit Slave (STM32)** melalui jalur UART.
 2. **Host ROS 2 (Laptop Distrobox / SBC masa depan) $\leftrightarrow$ Teensy 4.1 (`swerve_base`)** melalui USB Serial micro-ROS.
@@ -39,53 +37,61 @@ Seluruh *coding agents* wajib mematuhi format data, satuan, frekuensi, dan profi
 
 ### 2.1 Parameter Lapisan Fisik
 * **Antarmuka**: UART asinkron ($8\text{ data bit}$, *no parity*, $1\text{ stop bit}$ / 8N1), level tegangan logika $3.3\text{ V}$.
-* **Baud Rate**: $460800\text{ bps}$ adalah default; $115200\text{ bps}$ hanya fallback bring-up sampai ada bukti error-rate kabel. Baud adalah nilai konfigurasi (`protocol.baud`), bukan konstanta protokol.
-* **Header Bersama**: Satu berkas `shared/include/tr/protocol.hpp` menjadi satu-satunya sumber layout frame untuk `master/`, `slave/`, bench, dan tooling.
+* **Baud Rate**: Saat ini $115200\text{ bps}$ (kompatibel dengan prototipe dan `tuning-bridge/`). Target peningkatan pada fase *feedback* aktif adalah $460800\text{ bps}$ atau lebih tinggi agar pengiriman dua arah di $100\text{ Hz}$ memiliki margin waktu yang longgar.
+* **Header Bersama**: Definisi ukuran struktur paket dan konstanta header wajib diletakkan pada satu berkas definisi bersama (`protocol.h`) agar `master/` dan `slave/` tidak pernah berbeda versi.
 
-### 2.2 Satu Parser Biner di Slave
-Jalur `Serial1` (`PB6`/`PB7`) pada setiap STM32 memiliki **satu** framing. Tidak ada mode teks kedua dan tidak ada framing cadangan:
+### 2.2 State Machine Parser Hybrid di Slave
+Jalur `Serial1` (`PB6`/`PB7`) pada setiap STM32 melayani **dua jenis protokol sekaligus** secara aman melalui *state machine* tiga keadaan:
+1. **`WAIT_HEADER`**: Menunggu byte pertama.
+   * Jika byte pertama bernilai `0xAA` $\rightarrow$ masuk ke state **`BINARY_PAYLOAD`** (paket perintah operasi normal dari Master).
+   * Jika byte pertama berupa karakter ASCII cetak lainnya $\rightarrow$ masuk ke state **`ASCII_LINE`** (baris perintah mode tuning PID dari PC via `tuning-bridge/`).
+2. **`BINARY_PAYLOAD`**: Membaca payload biner sesuai panjang tetap, memverifikasi checksum/CRC, lalu mengeksekusi perintah motor.
+   * **Failsafe Prioritas Operasi**: Begitu paket biner `0xAA` valid diterima saat mode telemetri tuning aktif, firmware Slave **wajib langsung mematikan mode tuning** agar robot tidak tertinggal dalam mode tuning ketika dikendarai normal.
+3. **`ASCII_LINE`**: Mengumpulkan karakter hingga batas baris baru (`LF`) atau panjang buffer maksimum, lalu menyerahkan baris ke parser tuning.
 
-1. Frame dimulai dengan SOF `0xAA`, versi `1`, header 13 byte, payload 0–64 byte, trailer CRC-16/CCITT-FALSE, maksimum 79 byte.
-2. Urutan klasifikasi parser: SOF $ightarrow$ batas panjang header $ightarrow$ frame lengkap $ightarrow$ CRC $ightarrow$ versi $ightarrow$ tipe $ightarrow$ alamat. Frame dengan CRC salah tidak pernah menghasilkan balasan (identitas tidak dipercaya).
-3. Tuning, kalibrasi, dan diagnostik memakai frame `kParameterGet`/`kParameterSet`/`kParameterValue` + `kAck`/`kNack` + `kDiagnostic`, bukan baris teks. Detail layout: `docs/PROTOCOL.md`.
-4. Parser non-blocking dan tanpa alokasi; resinkronisasi terjadi pada SOF berikutnya.
+### 2.3 Paket Biner Perintah (`Master` $\rightarrow$ `Slave`: `DriveCmd`)
 
-### 2.3 Paket Perintah Modul (`Master` $\rightarrow$ `Slave`: `kModuleCommand`)
+| Urutan Byte | Nama Field | Tipe Data | Satuan & Rentang (Saat Ini) | Satuan & Rentang (Target Closed-Loop) | Keterangan |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Byte 0 | `header` | `uint8` | Tetap `0xAA` | Tetap `0xAA` | Penanda awal paket biner. |
+| Byte 1–4 | `angle` | `float32` | Derajat ($-180^\circ$ s.d. $+180^\circ$) | Derajat ($-180^\circ$ s.d. $+180^\circ$) | Target sudut steering (konvensi CCW positif). |
+| Byte 5–8 | `speed` | `float32` | PWM mentah ($-150$ s.d. $+150$) | Kecepatan roda ($\text{rps}$ atau $\text{m/s}$) | Transisi ke satuan fisik baru aktif setelah tuning PID drive selesai. |
+| Byte 9 | `flags` *(Target V2)* | `uint8` | *(Belum ada di V1)* | Bitmask perintah | Bit 0: `enable_drive`, Bit 1: `brake_mode`, Bit 2: `rezero_steer`, Bit 3: `estop_asserted`. |
+| Byte Akhir | `checksum` / `crc8` | `uint8` | XOR seluruh byte payload | CRC-8 (polinomial standar) | Paket dengan validasi gagal wajib dibuang tanpa mengubah target terakhir. |
 
-| Offset | Nama Field | Tipe Data | Satuan | Keterangan |
+* **Frekuensi Pengiriman**: $100\text{ Hz}$ (setiap $10\text{ ms}$) dari Teensy ke masing-masing modul secara paralel.
+
+### 2.4 Paket Biner Umpan Balik (`Slave` $\rightarrow$ `Master`: `FeedbackPkt` — Target Tahap 1)
+
+| Urutan Byte | Nama Field | Tipe Data | Satuan | Keterangan |
 | :--- | :--- | :--- | :--- | :--- |
-| 0 | `steer` | `int16` | $1\times10^{-4}\text{ rad}$ | Target sudut steering, dibungkus ke $(-\pi, \pi]$, clamp $\pm 31415$ count. |
-| 2 | `velocity` | `int16` | $1\times10^{-3}\text{ m/s}$ | Target kecepatan roda dalam satuan SI. |
-| 4 | `ttl` | `uint16` | ms | Durasi validitas sejak diterima; `0` tidak valid. |
-| 6 | `mode` | `uint8` | — | `0` idle, `1` velocity; nilai lain ditolak `kNack(kRange)`. |
-| 7 | `flags` | `uint8` | — | bit0 `enable`, bit1 `brake`, bit2 `clear-fault`, bit3 `clamped`; bit4–7 wajib 0. |
+| Byte 0 | `header` | `uint8` | Tetap `0xBB` | Penanda paket *feedback* dari Slave ke Master. |
+| Byte 1–4 | `steer_angle_deg` | `float32` | Derajat ($-180^\circ$ s.d. $+180^\circ$) | Sudut aktual poros steering terukur (hasil AS5600 / hybrid). |
+| Byte 5–8 | `drive_ticks` | `int32` | Tick kumulatif bertanda | **Wajib kumulatif** (bukan selisih per paket), sehingga jika ada satu paket hilang, total jarak odometri tidak ikut hilang. |
+| Byte 9–12 | `drive_vel_rps` | `float32` | $\text{rps}$ | Kecepatan roda terfilter di Slave untuk pemantauan selip dan diagnostik. |
+| Byte 13 | `status_flags` | `uint8` | Bitmask status | Bit 0: `homing_ok`, Bit 1: `as5600_ok`, Bit 2: `watchdog_tripped`, Bit 3: `tuning_active`, Bit 4: `fault_active`. |
+| Byte 14 | `crc8` | `uint8` | CRC-8 | Validasi integritas seluruh byte sebelumnya. |
 
-Payload tetap 8 byte. Tidak ada `float32` di wire, baik sekarang maupun target; nilai SI dikonversi di batas dengan `shared/include/tr/quantize.hpp`.
+* **Frekuensi Pengiriman**: $50\text{--}100\text{ Hz}$.
+* **Deteksi Data Basi (*Stale Detection*) di Master**: Jika Teensy tidak menerima paket `0xBB` valid dari suatu modul selama lebih dari $50\text{ ms}$, modul tersebut ditandai `STALE` dan dilaporkan ke *state machine* keamanan.
 
-### 2.4 Paket Umpan Balik Modul (`Slave` $\rightarrow$ `Master`: `kModuleFeedback`)
-
-| Offset | Nama Field | Tipe Data | Satuan | Keterangan |
-| :--- | :--- | :--- | :--- | :--- |
-| 0 | `steer` | `int16` | $1\times10^{-4}\text{ rad}$ | Sudut steering terukur pada domain yang sama dengan perintah. |
-| 2 | `velocity` | `int16` | $1\times10^{-3}\text{ m/s}$ | Kecepatan roda terfilter. |
-| 4 | `ticks` | `int32` | tick | Tick kumulatif bertanda; delta dihitung wrap-safe. |
-| 8 | `quality` | `uint16` | bitmask | bit0–4 kesehatan sensor/estimator, bit5 `command_clamped`, bit6 `stale`, bit7 `watchdog_tripped`. |
-| 10 | `fault` | `uint8` | — | `0` none, `255` unknown; 1–254 dicadangkan per fase. |
-| 11 | `homing` | `uint8` | — | `0` unknown, `1` waiting-absolute, `2` ready, `3` encoder-only, `4` AS5600-only, `5` fault. |
-
-Payload tetap 12 byte. Semua nilai adalah bilangan bulat terkuantisasi; tidak ada `0xBB`, tidak ada CRC-8, dan tidak ada frame terpisah untuk feedback.
-
-### 2.5 Tuning dan Kalibrasi Tanpa Protokol Kedua
-Tidak ada protokol teks. Tuning memakai frame yang sama:
-* `kParameterSet` (8 byte: `uint16 id`, `int32 value`, `uint8 flags`, `uint8 reserved`) untuk menulis gain/setpoint yang terdaftar di `shared/include/tr/parameters.hpp`.
-* `kParameterValue` (12 byte: `id`, `flags`, `reserved`, `int32 applied`, `int32 requested`) mengembalikan nilai yang benar-benar berlaku, lalu `kAck` mengorelasikan permintaan lewat sequence.
-* `kDiagnostic` (2/18/6 byte: request / counters / parameter activity) menggantikan baris telemetri teks `T,...`.
-* `tuning-bridge/` dan `tools/pid-tuner/` tetap boleh memilih jalur UART modul (`MOD 1|2|3`), tetapi isi jalur tersebut tetap frame biner di atas.
+### 2.5 Protokol Teks ASCII Mode Tuning PID
+Digunakan khusus bersama `tuning-bridge/` dan `tools/pid-tuner/swerve-pid-tuner.html`:
+* **Perintah Jembatan (ditangani Teensy `tuning-bridge/`, tidak diteruskan ke STM32)**:
+  * `MOD <1|2|3>` — Memilih jalur UART modul STM32 yang aktif direlay ke PC.
+* **Perintah PC $\rightarrow$ Slave**:
+  * `SET <S|D> <kp> <ki> <kd> <kf>` — Memperbarui parameter gain untuk loop Steering (`S`) atau Drive (`D`).
+  * `TGT <S|D> <nilai>` — Mengirim *setpoint* langkah (derajat untuk `S`, $\text{rps}$ untuk `D`).
+  * `TEL <S|D> <0|1>` — Mematikan atau mengaktifkan aliran telemetri sekaligus mengambil alih loop aktuator terkait.
+  * `GET` — Meminta Slave melaporkan gain aktif saat ini.
+  * `STOP` / `RUN` — Mematikan output PWM secara perangkat lunak (bukan pengganti E-Stop fisik) atau melanjutkan.
+* **Respon Slave $\rightarrow$ PC**:
+  * `T,<ms>,<S|D>,<target>,<terukur>,<pwm>` — Baris telemetri grafik real-time.
+  * `CFG,<S|D>,<kp>,<ki>,<kd>,<kf>` — Konfirmasi gain aktif.
 
 ### 2.6 Kontrak Watchdog UART
-* Nilai berlaku dari `config/robot.yaml`: `protocol.command_timeout_ms = 120 ms` (watchdog terima di slave) dan `protocol.feedback_timeout_ms = 150 ms` (penandaan stale di master). Batas schema: 100–150 dan 100–200.
-* Jika tidak ada frame `kModuleCommand` valid dalam `command_timeout_ms`, STM32 mengenolkan output drive, **mempertahankan** sudut steering terakhir, dan menaikkan `watchdog_tripped` serta bit `stale`.
-* Latch hanya dilepas oleh frame valid berikutnya yang membawa `enable` **dan** `clear-fault`; frame valid tanpa keduanya tidak memulihkan gerak.
+* **Saat ini**: `DRIVE_CMD_TIMEOUT = 500 ms`.
+* **Target Operasi Lomba**: $100\text{--}150\text{ ms}$. Jika tidak ada paket `0xAA` valid dalam rentang waktu tersebut, STM32 wajib langsung mengenolkan PWM motor drive dan steering serta menaikkan bit `watchdog_tripped`.
 
 ---
 
@@ -125,8 +131,6 @@ Pemilihan *Quality of Service* (QoS) wajib konsisten agar tidak terjadi ketidakc
 | `/tr/mission/trigger_retry` | Service (`std_srvs/Trigger`) | Memicu urutan Retry di sisi ROS 2: membatalkan Nav2/makro, menyinkronkan status objek dengan Teensy, dan mereset pose ke Start/Retry Zone. |
 
 ---
-
-**Batas kemampuan standalone**: `/tr/field/set_side` dan `/tr/mission/trigger_retry` belum menentukan kanal host→Teensy untuk sisi/reset pose; **KEPUTUSAN DIPERLUKAN** pada `tr_interfaces` sebelum implementasi T3.2/T4.2/T5.1. Tidak boleh mengasumsikan ROS service otomatis mengubah state lokal Teensy. `PIN_ESTOP_SENSE` tetap pemilik status fisik; endpoint ROS bukan pemutus daya.
 
 ## 4. Kontrak Kepemilikan Pohon TF & Fusi Sensor EKF
 

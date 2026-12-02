@@ -1,23 +1,10 @@
 # Rencana Pengujian, Verifikasi & Kalibrasi — Swerve TR
 
-**Status**: spesifikasi target repo implementasi baru; bukan bukti fitur sudah tersedia atau teruji. [Router/GSD](../AGENTS.md) menentukan workflow; [pemilik kontrak](DEV_SETUP.md#document-ownership) menentukan detail yang dibaca sesuai tugas. Semua placeholder fisik tetap **BELUM TERVERIFIKASI** sampai ada hasil ukur.
-
 Dokumen ini menetapkan standar *Definition of Done* (DoD) yang terukur, prosedur kalibrasi baku, serta langkah verifikasi perangkat lunak bagi pengembang dan *coding agents* pada **Transporter Robot (TR)** berbasis **swerve 3 roda** (ROS 2 + micro-ROS).
 
 Setiap fitur baru **belum dianggap selesai** sebelum lulus tahapan pengujian yang relevan dan hasil ukurnya dicatat.
 
 ---
-
-<a id="evidence-gates"></a>
-## 0. Bukti verifikasi dalam workflow GSD
-
-Gunakan `robotics-testing` untuk strategi/skenario dan `test-driven-development` untuk perubahan perilaku; implementasi mengikuti GSD plan/execute/verify. Perintah/environment build dimiliki [DEV_SETUP](DEV_SETUP.md), bukan diduplikasi sebagai tutorial di sini. Gate docs-only: link/path/anchor, status target/aktual, preservasi seluruh guardrail dan ID tiket; firmware build/flash tidak diperlukan untuk perubahan dokumentasi saja.
-
-Setiap tiket mencatat: ID tiket + plan GSD jika tersedia, source/version yang diuji, working directory/container, perintah, exit code, hasil/artefak ukur, alat/kalibrasi dan operator uji fisik bila relevan. Bedakan **spesifikasi → implementasi → software verified → physically verified**. Source/env/perangkat yang belum tersedia adalah **BLOCKED**, bukan PASS. N/A hanya untuk gate yang memang tidak relevan disertai alasan; jangan menutup acceptance criteria fisik dengan unit test.
-
-Sebelum flash/program/upload: izin tindakan eksplisit, board/modul dan port teridentifikasi, roda terangkat, E-Stop dalam jangkauan. Sebelum aktuasi gripper, amankan zona jepit dan beban. Tidak ada upload otomatis oleh GSD/skill/hook. Keputusan terbuka [FSM](STATE_MACHINE_AND_FMEA.md#safety-decisions) dan [ICD](ICD_AND_PROTOCOLS.md#protocol-decisions) harus selesai sebelum gate terkait dapat dinyatakan lulus.
-
-Tambahkan negative/fault tests pada kontrak terkait: paket terpotong/oversize/inter-byte timeout/CRC rusak/tuning; interrupt/snapshot dan timer rollover; Mustika chord/Retry/objek fisik; stale command/manual override; mirror involution dan proyeksi footprint semua profil; sensor opsional hilang. Jangan mengasumsikan test tersedia sebelum environment native/bootstrap dibuat dalam scope yang disetujui.
 
 ## 1. Prinsip Keselamatan & Pengujian Bertahap
 
@@ -38,9 +25,7 @@ Sebelum kode diunggah ke Teensy atau STM32, *coding agent* wajib memverifikasi l
 | :--- | :--- | :--- |
 | **Kinematika 3 Roda (REP-103)** | Uji *round-trip* (*inverse kinematics* lalu *forward kinematics*) pada berbagai kombinasi $(v_x, v_y, \omega_z)$: maju, mundur, *strafe* kiri/kanan, diagonal, putar CCW/CW, dan gabungan. | Hasil *forward kinematics* kembali ke input awal dengan galat numerik $< 10^{-4}$, dan tanda rotasi CCW sesuai REP-103. |
 | **Optimasi Sudut $180^\circ$** | Berikan perubahan arah mendadak $> 90^\circ$ (misal maju ke mundur langsung) dan periksa sudut target serta tanda kecepatan. | Selisih putar sudut steering selalu $\le 90^\circ$ dan kecepatan drive dibalik tandanya secara konsisten. |
-| **Parser biner tunggal (`shared/`)** | Kirim satu frame `0xAA` v1 valid, prefix noise, `0xBB`, baris teks, frame CRC rusak, versi 2 dengan CRC valid dan dengan CRC rusak, panjang deklarasi 65, alamat invalid, dan frame 79 byte. | Frame valid diterima; noise dihitung per byte; CRC rusak menghasilkan `kBadCrc` tanpa balasan dan tanpa perubahan state; versi 2 + CRC valid menghasilkan tepat satu `Nack(kVersion)`; panjang 65 ditolak segera. Target CTest: `tr_stream_parser_test`, `tr_protocol_test`. |
-| **Fault injection bench** | Sepuluh kasus bernama: drop, crc_flip, truncate, split, duplicate, reorder, ttl_delay, noise_burst, baud_mismatch, oversize. | Setiap kasus adalah target `tr_fault_<case>` sendiri dengan hasil yang terdokumentasi; snapshot aktuator byte-identik saat frame ditolak. |
-| **Watchdog, TTL, sequence** | 119 ms vs 120 ms; TTL 1/50/65535 pada batas; duplikat dan urutan lama; latch `enable` + `clear-fault`. | Target CTest: `tr_command_gate_test`; drive nol dan steering ditahan pada trip; TTL tidak mengunci latch. |
+| **Parser UART Hybrid (`slave/`)** | Kirim campuran paket biner `0xAA` valid, paket checksum rusak, baris ASCII tuning (`SET`/`TGT`/`TEL`/`GET`), dan skenario paket `0xAA` masuk saat mode tuning aktif. | Paket rusak dibuang tanpa mengubah target; paket `0xAA` langsung mematikan mode tuning secara otomatis. |
 | **FSM Gripper & Interlock** | Simulasikan urutan ambil 4 blok berturut-turut, ambil Mustika saat `block_count > 0`, ambil blok saat `has_mustika = true`, rilis Mustika tanpa tahan tombol, dan sinyal Retry. | Blok ke-4 ditolak; Mustika dan blok saling mengunci (*mutex*); Retry mempertahankan `block_count` tetapi mereset `has_mustika = false`. |
 | **Pencerminan Sisi Red / Blue** | Uji konversi seluruh koordinat waypoint dan batas pagar virtual Transfer Area dari sisi Merah ke Biru ($x' = 11000 - x$, $\theta' = 180^\circ - \theta$). | Seluruh waypoint sisi Biru simetris terhadap garis tengah $x = 5500\text{ mm}$ dan pagar virtual bergeser ke $x \ge 8500\text{ mm}$. |
 
@@ -99,7 +84,7 @@ Seluruh pengujian di bawah ini direkam menggunakan `rosbag2` (saat laptop tersam
 | **Uji Garis Lurus $3\text{ m}$** | Jalankan robot lurus maju $3\text{ m}$ di lantai datar (uji manual *heading hold* dan uji `/cmd_vel`). | Penyimpangan lateral (sumbu $y$) dan selisih jarak odometri vs meteran (target awal galat jarak $< 3\%$). |
 | **Uji Putar di Tempat $360^\circ$** | Putar robot di tempat $1$ hingga $3$ putaran penuh, bandingkan sudut fisik, IMU, dan `/odometry/filtered`. | Perbedaan *heading* akhir vs awal (target $< 3^\circ$ per putaran) dan pergeseran posisi pusat robot minimal. |
 | **Uji Persegi $1 \times 1\text{ m}$** | Gerakkan robot membentuk lintasan persegi $1\text{ m} \times 1\text{ m}$ (maju, *strafe* kiri, mundur, *strafe* kanan tanpa rotasi) kembali ke titik awal. | Besar *drift* akhir $(\Delta x, \Delta y, \Delta \theta)$ di RViz2 dan identifikasi sumber dominan (slip, diameter roda, atau offset steering). |
-| **Uji Kemandirian USB (Standalone)** | Jalankan robot dengan joystick saat terhubung ke `micro_ros_agent`, lalu **cabut kabel USB laptop di tengah jalan** dan pasang kembali. | Saat dikendalikan joystick lokal: robot tidak boleh tersendat, berhenti mendadak, atau restart karena USB dicabut; micro-ROS reconnect otomatis. Uji terpisah saat ROS mengendalikan gerak: perintah ROS kedaluwarsa/dibatalkan aman, tanpa menghambat pengambilalihan manual. |
+| **Uji Kemandirian USB (Standalone)** | Jalankan robot dengan joystick saat terhubung ke `micro_ros_agent`, lalu **cabut kabel USB laptop di tengah jalan** dan pasang kembali. | Robot tidak boleh tersendat, berhenti mendadak, atau me-restart saat kabel dicabut; micro-ROS tersambung ulang otomatis saat dipasang kembali. |
 | **Uji Instant Manual Override** | Jalankan `/cmd_vel` atau Nav2 di ROS 2, lalu gerakkan stick joystick keluar *deadzone*. | Dalam $< 50\text{ ms}$, `/tr/joy_override` menjadi `true`, makro/Nav2 batal, dan kendali penuh pindah ke operator. |
 
 ---

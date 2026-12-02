@@ -1,7 +1,5 @@
 # Spesifikasi Antarmuka Operator (UX) & Kendali Joystick — Swerve TR
 
-**Status**: spesifikasi target repo implementasi baru; bukan bukti fitur sudah tersedia atau teruji. [Router/GSD](../AGENTS.md) menentukan workflow; [pemilik kontrak](DEV_SETUP.md#document-ownership) menentukan detail yang dibaca sesuai tugas. Semua placeholder fisik tetap **BELUM TERVERIFIKASI** sampai ada hasil ukur.
-
 Dokumen ini mendefinisikan desain antarmuka manusia–mesin (*Human-Machine Interface*) untuk operator **Transporter Robot (TR)** selama pertandingan berdurasi $180\text{ detik}$.
 
 Karena **TR dan BR dilarang berkomunikasi selama pertandingan (Rule 11.11)**, kejelasan kendali joystick dan umpan balik visual/audio pada robot sangat krusial agar operator dapat menyinkronkan pengiriman blok serta serah-terima Mustika secara cepat dan bebas kesalahan.
@@ -101,8 +99,6 @@ Indikator dipasang di bagian atas rangka TR agar selalu terlihat jelas oleh oper
    * Setelah TR diletakkan di Start/Retry Zone dan wasit memberi izin jalan, operator menekan *Resume* untuk mereset pose odometri ke koordinat Start/Retry Zone dan langsung melanjutkan perjalanan.
 
 ---
-
-**Interpretasi safety**: input Retry/Resume tidak boleh dianggap izin melepas Mustika fisik atau otomatis re-arm. Putus host saat manual berbeda dari pembatalan kontrol ROS; lihat [FSM/FMEA](STATE_MACHINE_AND_FMEA.md#safety-decisions). Pola indikator harus tetap lokal di Teensy, bukan bergantung laptop. Rilis Mustika selalu chord `R1` + Aksi Kanan selama `300 ms`, setelah BR menopang secara visual.
 
 ## 5. Catatan Kepatuhan Radio (Rule 11.9 & 11.10)
 

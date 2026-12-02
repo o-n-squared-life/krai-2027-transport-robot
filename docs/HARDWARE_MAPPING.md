@@ -1,147 +1,162 @@
-# Hardware, Geometri & Pinout Mapping — Swerve TR
+# Interface Control Document (ICD) & Protokol Komunikasi — Swerve TR
 
-**Status**: spesifikasi target repo implementasi baru; bukan bukti fitur sudah tersedia atau teruji. [Router/GSD](../AGENTS.md) menentukan workflow; [pemilik kontrak](DEV_SETUP.md#document-ownership) menentukan detail yang dibaca sesuai tugas. Semua placeholder fisik tetap **BELUM TERVERIFIKASI** sampai ada hasil ukur.
+Dokumen ini mengunci seluruh kontrak pertukaran data pada tiga batas komunikasi utama **Transporter Robot (TR)**:
+1. **Master (Teensy 4.1) $\leftrightarrow$ 3 Unit Slave (STM32)** melalui jalur UART.
+2. **Host ROS 2 (Laptop Distrobox / SBC masa depan) $\leftrightarrow$ Teensy 4.1 (`swerve_base`)** melalui USB Serial micro-ROS.
+3. **Alur Internal ROS 2** antar-node lokalisasi, navigasi, gripper, dan orkestrator makro.
 
-Dokumen ini adalah satu sumber kebenaran (*single source of truth*) yang menghubungkan nama logis di dalam kode dengan kondisi fisik perangkat keras **Transporter Robot (TR)** swerve 3 roda.
-
-Seluruh item bertanda **`[PERLU VERIFIKASI FISIK]`** wajib diperiksa ulang dengan multimeter atau uji *bench* (roda terangkat) sebelum pengujian gerak di lantai.
-
----
-
-Target terkunci adalah **Teensy 4.1 + 3× STM32F103C8**. Tabel pin menggambarkan alokasi target dan catatan prototipe, bukan hasil cek wiring repo baru. `PIN_ESTOP_SENSE`, pin katup master, dimensi footprint, rasio encoder, dan geometri yang belum diisi tetap wajib verifikasi; jangan mengambil nilai contoh sebagai hasil ukur. Retensi katup/E-Stop mengikuti [keputusan keselamatan terbuka](STATE_MACHINE_AND_FMEA.md#safety-decisions).
-
-Dokumen ini **deskriptif saja**. Sumber pin kanonik adalah `config/robot.yaml`
-plus `config/schema/robot.schema.json`; register keputusan terbuka untuk setiap
-pin `TBD` ada di `config/README.md` § Open Pin Decisions dan diperiksa
-`tools/scripts/check_pin_register.py`. Dokumen ini tidak pernah menimpa sumber
-tersebut.
-
-## 1. Konvensi Arah, Koordinat & Tanda (REP-103)
-
-Semua perhitungan di `master/`, `slave/`, dan ROS 2 wajib memakai konvensi tunggal berikut:
-
-* **Sumbu Robot (`base_link`)**:
-  * $+x$ : Ke arah **depan** robot (sisi orientasi utama / sisi referensi gripper).
-  * $+y$ : Ke arah **kiri** robot.
-  * $+z$ : Ke arah **atas** (tegak lurus lantai).
-  * $+\omega_z$ : Rotasi **berlawanan arah jarum jam (CCW)** dilihat dari atas.
-* **Konvensi Modul Swerve**:
-  * **Sudut Steering $0^\circ$**: Roda menghadap lurus searah $+x$ (maju).
-  * **Arah Sudut Positif ($+\alpha$)**: Poros steering berputar **CCW** dilihat dari atas.
-  * **Kecepatan Drive Positif ($+v$)**: Ketika sudut steering berada pada $0^\circ$, roda mendorong robot bergerak ke arah $+x$ (maju).
-* **Aturan Koreksi Arah**: Apabila ada motor atau encoder yang terpasang terbalik secara fisik, koreksi dilakukan **hanya melalui konstanta tanda (`+1` atau `-1`) di file konfigurasi per modul**—jangan pernah membalik tanda di dalam rumus kinematika atau odometri.
+Seluruh *coding agents* wajib mematuhi format data, satuan, frekuensi, dan profil QoS pada dokumen ini agar modul yang dikembangkan terpisah selalu kompatibel.
 
 ---
 
-## 2. Pemetaan Geometri & Alamat 3 Modul Swerve
+## 1. Topologi Komunikasi Sistem
 
 ```text
-                        +X (Depan Robot)
-                              ^
-                              |
-                       [ Modul 1 ]           <-- Posisi & nomor modul wajib
-                        (rx1, ry1)               ditempel stiker fisik di sasis
-                             / \
-                            /   \
-          +Y (Kiri) <------+ (0,0)
-                          /       \
-                         /         \
-                 [ Modul 2 ]     [ Modul 3 ]
-                  (rx2, ry2)      (rx3, ry3)
++-----------------------------------+       USB Serial (micro-ROS)       +-----------------------------------+
+|      HOST ROS 2 (Laptop / SBC)    | <================================> |      MASTER (Teensy 4.1)          |
+|  - micro_ros_agent                |     /dev/ttyACM0 (115200+ baud)    |  - Node micro-ROS: swerve_base    |
+|  - robot_localization (EKF)       |                                    |  - USB Host: Joystick (prioritas) |
+|  - Nav2 MPPI Omni + twist_mux     |                                    |  - I2C: IMU BNO055                |
+|  - tr_gripper + tr_mission        |                                    |  - GPIO: Gripper Solenoid + EStop |
++-----------------------------------+                                    +--------+--------+--------+--------+
+                                                                                  |        |        |
+                                                                            Serial5    Serial4    Serial3
+                                                                             (UART)     (UART)     (UART)
+                                                                                  |        |        |
+                                                                            +-----v--+ +---v----+ +-v------+
+                                                                            | STM32  | | STM32  | | STM32  |
+                                                                            | Mod 1  | | Mod 2  | | Mod 3  |
+                                                                            +--------+ +--------+ +--------+
 ```
 
-*(Catatan: Susunan segitiga di atas adalah ilustrasi topologi umum 3 roda. Pastikan posisi aktual tiap modul diukur dari titik pusat rotasi robot `base_link` hingga titik kontak ban menyentuh lantai).*
+**Aturan Kemandirian Jalur Kritis**: Koneksi USB Serial ke Host ROS 2 bersifat opsional saat operasi lapangan. Apabila kabel USB dicabut atau `micro_ros_agent` berhenti, Teensy tetap menjalankan jalur `Joystick -> Kinematika -> UART 3x STM32` dan `Joystick -> FSM Gripper Solenoid` tanpa jeda maupun *hang*.
 
-| ID Modul | Port UART Teensy | Posisi Fisik $(r_x, r_y)$ (m) | Offset Nol AS5600 (`STEER_ZERO_DEG`) | Tanda Steering / Drive | Status Verifikasi |
+---
+
+## 2. Protokol UART: Master (Teensy 4.1) $\leftrightarrow$ Slave (STM32)
+
+### 2.1 Parameter Lapisan Fisik
+* **Antarmuka**: UART asinkron ($8\text{ data bit}$, *no parity*, $1\text{ stop bit}$ / 8N1), level tegangan logika $3.3\text{ V}$.
+* **Baud Rate**: Saat ini $115200\text{ bps}$ (kompatibel dengan prototipe dan `tuning-bridge/`). Target peningkatan pada fase *feedback* aktif adalah $460800\text{ bps}$ atau lebih tinggi agar pengiriman dua arah di $100\text{ Hz}$ memiliki margin waktu yang longgar.
+* **Header Bersama**: Definisi ukuran struktur paket dan konstanta header wajib diletakkan pada satu berkas definisi bersama (`protocol.h`) agar `master/` dan `slave/` tidak pernah berbeda versi.
+
+### 2.2 State Machine Parser Hybrid di Slave
+Jalur `Serial1` (`PB6`/`PB7`) pada setiap STM32 melayani **dua jenis protokol sekaligus** secara aman melalui *state machine* tiga keadaan:
+1. **`WAIT_HEADER`**: Menunggu byte pertama.
+   * Jika byte pertama bernilai `0xAA` $\rightarrow$ masuk ke state **`BINARY_PAYLOAD`** (paket perintah operasi normal dari Master).
+   * Jika byte pertama berupa karakter ASCII cetak lainnya $\rightarrow$ masuk ke state **`ASCII_LINE`** (baris perintah mode tuning PID dari PC via `tuning-bridge/`).
+2. **`BINARY_PAYLOAD`**: Membaca payload biner sesuai panjang tetap, memverifikasi checksum/CRC, lalu mengeksekusi perintah motor.
+   * **Failsafe Prioritas Operasi**: Begitu paket biner `0xAA` valid diterima saat mode telemetri tuning aktif, firmware Slave **wajib langsung mematikan mode tuning** agar robot tidak tertinggal dalam mode tuning ketika dikendarai normal.
+3. **`ASCII_LINE`**: Mengumpulkan karakter hingga batas baris baru (`LF`) atau panjang buffer maksimum, lalu menyerahkan baris ke parser tuning.
+
+### 2.3 Paket Biner Perintah (`Master` $\rightarrow$ `Slave`: `DriveCmd`)
+
+| Urutan Byte | Nama Field | Tipe Data | Satuan & Rentang (Saat Ini) | Satuan & Rentang (Target Closed-Loop) | Keterangan |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Modul 1** | `Serial5` | `[ISI HASIL UKUR: rx1, ry1]` | `[KALIBRASI PER MODUL]` | `[+1 / -1]` | `[PERLU VERIFIKASI FISIK]` |
-| **Modul 2** | `Serial4` | `[ISI HASIL UKUR: rx2, ry2]` | `[KALIBRASI PER MODUL]` | `[+1 / -1]` | `[PERLU VERIFIKASI FISIK — cek tidak tertukar dgn Mod 3]` |
-| **Modul 3** | `Serial3` | `[ISI HASIL UKUR: rx3, ry3]` | `[KALIBRASI PER MODUL]` | `[+1 / -1]` | `[PERLU VERIFIKASI FISIK — cek tidak tertukar dgn Mod 2]` |
+| Byte 0 | `header` | `uint8` | Tetap `0xAA` | Tetap `0xAA` | Penanda awal paket biner. |
+| Byte 1–4 | `angle` | `float32` | Derajat ($-180^\circ$ s.d. $+180^\circ$) | Derajat ($-180^\circ$ s.d. $+180^\circ$) | Target sudut steering (konvensi CCW positif). |
+| Byte 5–8 | `speed` | `float32` | PWM mentah ($-150$ s.d. $+150$) | Kecepatan roda ($\text{rps}$ atau $\text{m/s}$) | Transisi ke satuan fisik baru aktif setelah tuning PID drive selesai. |
+| Byte 9 | `flags` *(Target V2)* | `uint8` | *(Belum ada di V1)* | Bitmask perintah | Bit 0: `enable_drive`, Bit 1: `brake_mode`, Bit 2: `rezero_steer`, Bit 3: `estop_asserted`. |
+| Byte Akhir | `checksum` / `crc8` | `uint8` | XOR seluruh byte payload | CRC-8 (polinomial standar) | Paket dengan validasi gagal wajib dibuang tanpa mengubah target terakhir. |
 
-### Parameter Mekanik Kunci untuk Odometri & Kinematika
-* **Diameter Roda Efektif ($D_{\text{wheel}}$)**: `[UKUR DENGAN UJI DORONG LURUS 3 METER]` (catatan prototipe lama mengindikasikan keliling $\approx 0.309\text{ m}$ / diameter $\approx 98.4\text{ mm}$; wajib dikalibrasi ulang saat beban penuh).
-* **Resolusi Encoder Steering Kuadratur**: $320\text{ ticks/rev}$ (pada sisi poros atau motor sesuai rasio gir modul saat ini).
-* **Resolusi AS5600**: $12\text{-bit}$ ($4096\text{ langkah/putaran}$, $\approx 0.0879^\circ/\text{langkah}$) pada poros output steering.
-* **Resolusi Encoder Drive (`DRIVE_TICKS_PER_REV`)**: `[ISI SESUAI SPESIFIKASI ENCODER DRIVE YANG SEDANG DIPASANG + RASIO GIR]`.
+* **Frekuensi Pengiriman**: $100\text{ Hz}$ (setiap $10\text{ ms}$) dari Teensy ke masing-masing modul secara paralel.
+
+### 2.4 Paket Biner Umpan Balik (`Slave` $\rightarrow$ `Master`: `FeedbackPkt` — Target Tahap 1)
+
+| Urutan Byte | Nama Field | Tipe Data | Satuan | Keterangan |
+| :--- | :--- | :--- | :--- | :--- |
+| Byte 0 | `header` | `uint8` | Tetap `0xBB` | Penanda paket *feedback* dari Slave ke Master. |
+| Byte 1–4 | `steer_angle_deg` | `float32` | Derajat ($-180^\circ$ s.d. $+180^\circ$) | Sudut aktual poros steering terukur (hasil AS5600 / hybrid). |
+| Byte 5–8 | `drive_ticks` | `int32` | Tick kumulatif bertanda | **Wajib kumulatif** (bukan selisih per paket), sehingga jika ada satu paket hilang, total jarak odometri tidak ikut hilang. |
+| Byte 9–12 | `drive_vel_rps` | `float32` | $\text{rps}$ | Kecepatan roda terfilter di Slave untuk pemantauan selip dan diagnostik. |
+| Byte 13 | `status_flags` | `uint8` | Bitmask status | Bit 0: `homing_ok`, Bit 1: `as5600_ok`, Bit 2: `watchdog_tripped`, Bit 3: `tuning_active`, Bit 4: `fault_active`. |
+| Byte 14 | `crc8` | `uint8` | CRC-8 | Validasi integritas seluruh byte sebelumnya. |
+
+* **Frekuensi Pengiriman**: $50\text{--}100\text{ Hz}$.
+* **Deteksi Data Basi (*Stale Detection*) di Master**: Jika Teensy tidak menerima paket `0xBB` valid dari suatu modul selama lebih dari $50\text{ ms}$, modul tersebut ditandai `STALE` dan dilaporkan ke *state machine* keamanan.
+
+### 2.5 Protokol Teks ASCII Mode Tuning PID
+Digunakan khusus bersama `tuning-bridge/` dan `tools/pid-tuner/swerve-pid-tuner.html`:
+* **Perintah Jembatan (ditangani Teensy `tuning-bridge/`, tidak diteruskan ke STM32)**:
+  * `MOD <1|2|3>` — Memilih jalur UART modul STM32 yang aktif direlay ke PC.
+* **Perintah PC $\rightarrow$ Slave**:
+  * `SET <S|D> <kp> <ki> <kd> <kf>` — Memperbarui parameter gain untuk loop Steering (`S`) atau Drive (`D`).
+  * `TGT <S|D> <nilai>` — Mengirim *setpoint* langkah (derajat untuk `S`, $\text{rps}$ untuk `D`).
+  * `TEL <S|D> <0|1>` — Mematikan atau mengaktifkan aliran telemetri sekaligus mengambil alih loop aktuator terkait.
+  * `GET` — Meminta Slave melaporkan gain aktif saat ini.
+  * `STOP` / `RUN` — Mematikan output PWM secara perangkat lunak (bukan pengganti E-Stop fisik) atau melanjutkan.
+* **Respon Slave $\rightarrow$ PC**:
+  * `T,<ms>,<S|D>,<target>,<terukur>,<pwm>` — Baris telemetri grafik real-time.
+  * `CFG,<S|D>,<kp>,<ki>,<kd>,<kf>` — Konfirmasi gain aktif.
+
+### 2.6 Kontrak Watchdog UART
+* **Saat ini**: `DRIVE_CMD_TIMEOUT = 500 ms`.
+* **Target Operasi Lomba**: $100\text{--}150\text{ ms}$. Jika tidak ada paket `0xAA` valid dalam rentang waktu tersebut, STM32 wajib langsung mengenolkan PWM motor drive dan steering serta menaikkan bit `watchdog_tripped`.
 
 ---
 
-## 3. Pemetaan Pin STM32 (`slave/config/config.h`) & Resolusi Konflik
+## 3. Kontrak Antarmuka ROS 2 & micro-ROS
 
-Ketiga modul memakai satu basis kode firmware `slave/`, namun konstanta kalibrasi (offset nol, arah encoder, dan gain PID) dipisahkan per ID modul.
+### 3.1 Spesifikasi Transport & Lingkungan Host
+* **Distro ROS 2**: ROS 2 Humble (berjalan di dalam Distrobox pada host Arch Linux; siap dipindahkan tanpa perubahan ke SBC Ubuntu 22.04 + ROS 2 Humble).
+* **Transport micro-ROS**: USB Serial (`Serial` pada Teensy 4.1) menuju `micro_ros_agent` pada `/dev/ttyACM0`.
+* **Izin Akses Host Arch**: Pengguna wajib tergabung pada grup `uucp` dan perangkat `/dev/ttyACM0` diteruskan ke container Distrobox.
+* **Nama Node Embedded**: `swerve_base`.
+* **Aturan Reconnect**: Firmware micro-ROS di Teensy wajib memakai pola *ping-agent state machine* (`WAITING_AGENT -> AGENT_AVAILABLE -> AGENT_CONNECTED -> AGENT_DISCONNECTED`) agar Teensy bisa menyambung ulang secara otomatis jika laptop dicabut-pasang tanpa me-restart robot dan tanpa memblokir loop joystick.
 
-### 3.1 Tabel Alokasi Pin STM32
+### 3.2 Matriks Topik ROS 2 & Profil QoS
 
-| Subsistem | Fungsi Pin | Alokasi Pin STM32 | Mode / Periferal | Status & Catatan Penting |
-| :--- | :--- | :--- | :--- | :--- |
-| **Komunikasi Master** | UART1 TX / RX | `PB6` (TX) / `PB7` (RX) | `Serial1` (Remapped) | Terkunci. Karena `PB6`/`PB7` dipakai UART, **I2C1 default tidak boleh dipakai**. |
-| **Motor Steering** | PWM / DIR | Sesuai `slave/config/config.h` | Timer PWM + GPIO | Tidak berubah dari prototipe kerja. |
-| **Motor Drive** | PWM / DIR | Sesuai `slave/config/config.h` | Timer PWM + GPIO | Tidak berubah dari prototipe kerja. |
-| **Encoder Steering (Kuadratur)** | Channel A / B | Sesuai `slave/config/config.h` | Hardware Timer Encoder / EXTINT | Direkomendasikan memakai **Hardware Timer Encoder Mode** STM32 agar akurat di $500\text{ Hz}$. |
-| **Homing Lama** | Reed Switch | `PA8` | Digital Input (Pull-up) | Hanya aktif bila `HAS_AS5600 = 0` (akan pensiun setelah AS5600 aktif). |
-| **Sensor Sudut Absolut (AS5600)** | I2C2 SCL / SDA | `PB10` (SCL) / `PB11` (SDA) | Hardware `I2C2` ($400\text{ kHz}$) | `[PERLU VERIFIKASI FISIK]` — Lihat audit konflik di Bagian 3.2. |
-| **Encoder Drive** | Channel A / B | `PA9` / `PA10` | Interrupt / Timer | `[PERLU VERIFIKASI FISIK]` — Sedang dalam proses pemasangan; pastikan tidak bentrok dengan USB/USART1 default. |
+Pemilihan *Quality of Service* (QoS) wajib konsisten agar tidak terjadi ketidakcocokan *publisher–subscriber* antara micro-ROS dan node ROS 2 standar:
 
-### 3.2 Audit & Resolusi Konflik Pin STM32 (Wajib Diperhatikan Coding Agent)
-1. **Konflik `PB6`/`PB7` (UART1 vs I2C1)**:
-   * `Serial1` ke Teensy menggunakan pin remap `PB6` dan `PB7`. Pin yang sama merupakan pin default `I2C1` pada keluarga STM32F1/F4.
-   * **Resolusi**: Sensor magnetik **AS5600 wajib dihubungkan ke `I2C2` (`PB10`/`PB11`)** (dengan resistor *pull-up* eksternal $2.2\text{ k}\Omega\text{--}4.7\text{ k}\Omega$ ke $3.3\text{ V}$).
-2. **Pembebasan Pin Solenoid di `slave/config/config.h`**:
-   * Pada prototipe awal sempat terdapat definisi pin solenoid (`solenoidGrip`) pada `slave/` yang berpotensi bentrok dengan `I2C2`.
-   * **Resolusi**: Karena kendali gripper solenoid/pneumatik sudah dikunci **berada di Teensy `master/`**, seluruh definisi pin solenoid pada `slave/` wajib dibersihkan sehingga `PB10`/`PB11` sepenuhnya bebas untuk AS5600.
-3. **Alokasi Pin Encoder Drive (`PA9`/`PA10`)**:
-   * Karena USART1 sudah dipindah ke `PB6`/`PB7`, maka `PA9`/`PA10` bebas dari konflik UART. Namun pada sebagian board STM32, pin ini berdekatan dengan jalur USB atau Timer1 (`TIM1_CH2`/`CH3`). Pastikan kabel encoder drive terhubung sesuai definisi `config.h` dan gunakan *pull-up* internal/eksternal sesuai tipe output encoder (*open-collector* vs *push-pull*).
+| Topik | Tipe Pesan ROS 2 | Arah | Rate | Profil QoS | Catatan & Muatan Data |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `/cmd_vel` | `geometry_msgs/msg/Twist` | `twist_mux` $\rightarrow$ Teensy | $50\text{ Hz}$ | Best Effort, Keep Last (1) | Memakai `linear.x`, `linear.y`, `angular.z` (REP-103). Diabaikan Teensy jika `/tr/joy_override` aktif. |
+| `/wheel/odom` | `nav_msgs/msg/Odometry` | Teensy $\rightarrow$ EKF | $50\text{ Hz}$ | Sensor Data (Best Effort) | `frame_id: "odom"`, `child_frame_id: "base_footprint"`. Menyertakan matriks kovarians posisi dan kecepatan. |
+| `/imu/data` | `sensor_msgs/msg/Imu` | Teensy $\rightarrow$ EKF & Ramp | $50\text{--}100\text{ Hz}$ | Sensor Data (Best Effort) | Orientasi kuaternion (dari BNO055) dan `angular_velocity.z` beserta kovarians. |
+| `/odometry/filtered` | `nav_msgs/msg/Odometry` | EKF $\rightarrow$ Nav2 & Mission | $50\text{ Hz}$ | Reliable, Keep Last (5) | Estimasi pose & twist final 2D untuk perencanaan jalur dan pagar virtual. |
+| `/tr/joy_override` | `std_msgs/msg/Bool` | Teensy $\rightarrow$ Mission & Nav2 | $50\text{ Hz}$ | Reliable, Keep Last (1) | `true` ketika operator menggerakkan stick keluar *deadzone* pada USB Host Teensy. |
+| `/tr/estop_state` | `std_msgs/msg/Bool` | Teensy $\rightarrow$ Semua Node | $20\text{ Hz}$ | Reliable, Transient Local | `true` ketika tombol E-Stop fisik sedang tertekan/aktif. |
+| `/tr/gripper/cmd` | `tr_interfaces/msg/GripperCmd` | `tr_gripper` $\rightarrow$ Teensy | Event | Reliable, Keep Last (5) | Kode perintah aksi gripper, tipe objek (`EARTH`/`SKY`/`MUSTIKA`), dan ID transaksi. |
+| `/tr/gripper/state` | `tr_interfaces/msg/GripperState` | Teensy $\rightarrow$ `tr_gripper` | $20\text{ Hz}$ | Reliable, Keep Last (1) | State FSM aktif, bitmask status katup solenoid, `block_count` ($0\text{--}3$), `has_mustika`, dan kode error. |
+| `/tr/diag/modules` | `tr_interfaces/msg/SwerveStatus` | Teensy $\rightarrow$ Diagnostik | $10\text{--}20\text{ Hz}$ | Best Effort, Keep Last (1) | Sudut target vs aktual, kecepatan, status *stale*, dan status AS5600 tiap modul 1–3. |
 
-### 3.3 Mode Konfigurasi Kompilasi Sensor Steering di `slave/`
-Firmware `slave/` wajib mendukung pemilihan mode sensor steering secara eksplisit melalui flag konfigurasi:
+### 3.3 Kontrak Action & Service (Sisi Host ROS 2)
 
-| Mode Sensor | Flag Konfigurasi | Perilaku Homing & Loop PID $500\text{ Hz}$ |
+| Nama Endpoint | Jenis | Tujuan & Perilaku |
 | :--- | :--- | :--- |
-| **Mode Legacy** | `STEER_MODE_QUAD_REED` | Homing putar mencari reed switch `PA8`, lalu PID menggunakan encoder kuadratur. |
-| **Mode AS5600 Murni** | `STEER_MODE_AS5600_ONLY` | Tanpa homing putar; sudut dibaca langsung dari AS5600 (`I2C2` $400\text{ kHz}$ + *I2C timeout/recovery*). |
-| **Mode Hybrid (Rekomendasi Optimal)** | `STEER_MODE_HYBRID` | Saat boot, AS5600 menetapkan sudut nol absolut (*instant zeroing*) tanpa memutar roda; loop PID $500\text{ Hz}$ membaca encoder kuadratur (cepat & kebal EMI); AS5600 dipakai untuk pengecekan *drift* berkala saat diam. |
+| `/navigate_to_pose` | Action (Nav2) | Menjalankan navigasi holonomik menuju pose target lapangan. Mendukung pembatalan instan (*preempt*) saat `/tr/joy_override` menjadi `true`. |
+| `/tr/gripper/execute` | Action (`tr_interfaces`) | Membungkus perintah ke `/tr/gripper/cmd`, memantau `/tr/gripper/state` hingga state target tercapai atau *timeout*, lalu melaporkan `SUCCEEDED` / `ABORTED`. |
+| `/tr/mission/run_macro` | Action (`tr_interfaces`) | Menjalankan orkestrasi makro (`E_TRIP`, `S_TRIP`, `MUSTIKA_TRIP`, `RETURN_START`) dengan menggabungkan Nav2 dan `/tr/gripper/execute`. |
+| `/tr/field/set_side` | Service (`tr_interfaces`) | Menetapkan sisi tim (`RED` atau `BLUE`), otomatis mencerminkan seluruh waypoint lapangan ($x' = 11000 - x$) dan pagar virtual. |
+| `/tr/mission/trigger_retry` | Service (`std_srvs/Trigger`) | Memicu urutan Retry di sisi ROS 2: membatalkan Nav2/makro, menyinkronkan status objek dengan Teensy, dan mereset pose ke Start/Retry Zone. |
 
 ---
 
-## 4. Pemetaan Periferal & Pin Teensy 4.1 (`master/`)
+## 4. Kontrak Kepemilikan Pohon TF & Fusi Sensor EKF
 
-### 4.1 Periferal Komunikasi & Sensor Inti
+### 4.1 Aturan Kepemilikan Transformasi (TF Tree)
+Konflik TF (dua node menerbitkan transformasi yang sama) akan merusak navigasi Nav2 dan visualisasi RViz2. Kepemilikan dikunci sebagai berikut:
 
-| Subsistem | Periferal Teensy 4.1 | Fungsi | Status |
-| :--- | :--- | :--- | :--- |
-| **Host ROS 2 (Laptop/SBC)** | USB Device (`Serial`) | Transport eksklusif `micro-ROS` (`swerve_base`). **Dilarang ada `Serial.print` debug.** | Terkunci |
-| **Joystick Operator** | USB Host (`USBHost_t36`) | Receiver dongle joystick. Jalur kendali prioritas tertinggi. *(Pastikan dongle memenuhi Rule 11.9: Bluetooth/Wi-Fi/Zigbee).* | Terkunci |
-| **Slave Modul 1** | `Serial5` | UART dua arah ke STM32 Modul 1. | Terkunci |
-| **Slave Modul 2** | `Serial4` | UART dua arah ke STM32 Modul 2. | `[VERIFIKASI URUTAN]` |
-| **Slave Modul 3** | `Serial3` | UART dua arah ke STM32 Modul 3. | `[VERIFIKASI URUTAN]` |
-| **Serial Debug** | `Serial8` | Log teks darurat lewat USB-TTL eksternal jika diperlukan. | Terkunci |
-| **IMU (`BNO055`)** | `Wire1` (I2C1 Teensy) | Pembacaan orientasi *yaw* (*field-centric*, *heading hold*, EKF) dan *pitch* (deteksi Ramp). | Terkunci |
-| **Data Logger** | SDIO Slot SD Card | Perekaman log telemetri lokal (pose, state makro, waktu siklus) saat bertanding tanpa laptop. | Terkunci |
+| Transformasi (`parent` $\rightarrow$ `child`) | Pemilik Tunggal (Publisher) | Catatan |
+| :--- | :--- | :--- |
+| `map` $\rightarrow$ `odom` | Static TF (saat hanya EKF lokal) **atau** Node Relokalisasi (jika ToF/LiDAR aktif) | Direset pada Start/Retry Zone atau saat relokalisasi dinding L1. |
+| `odom` $\rightarrow$ `base_footprint` | **`ekf_filter_node` (`robot_localization`)** | **Teensy `swerve_base` dilarang keras menerbitkan TF ini.** |
+| `base_footprint` $\rightarrow$ `base_link` | `robot_state_publisher` (URDF) | Pergeseran vertikal pusat sasis di atas lantai. |
+| `base_link` $\rightarrow$ `imu_link`, `gripper_link`, `tof_*` | `robot_state_publisher` (URDF) | Posisi tetap sensor dan ujung gripper untuk perhitungan *footprint* pagar virtual. |
 
-### 4.2 Alokasi Kanal Gripper Solenoid/Pneumatik & Keselamatan di Teensy 4.1
-Seluruh aktuator pneumatik dikendalikan Teensy melalui papan *driver* terisolasi (optocoupler + MOSFET/relay) agar gangguan induktif katup solenoid tidak me-reset Teensy:
-
-| Kategori | Nama Kanal Logis | Arah GPIO | Fungsi Logis | Alokasi Pin |
-| :--- | :--- | :--- | :--- | :--- |
-| **Aktuator Gripper** | `PIN_SOL_GRIP_CLOSE` | Digital Out | Mengaktifkan katup jepit blok (Earth/Sky). | `[ALOKASI PIN FINAL]` |
-| **Aktuator Gripper** | `PIN_SOL_GRIP_OPEN` | Digital Out | Mengaktifkan katup buka jepit *(diisi jika pakai katup 5/2 double solenoid; kosongkan jika single solenoid)*. | `[ALOKASI PIN FINAL]` |
-| **Aktuator Lift/Arm** | `PIN_SOL_LIFT_UP` | Digital Out | Mengangkat mekanisme ke posisi bawa aman (*carry safe*). | `[ALOKASI PIN FINAL]` |
-| **Aktuator Lift/Arm** | `PIN_SOL_LIFT_DOWN` | Digital Out | Menurunkan mekanisme ke ketinggian ambil/lepas *(jika double solenoid)*. | `[ALOKASI PIN FINAL]` |
-| **Aktuator Mustika** | `PIN_SOL_MUSTIKA_ACT` | Digital Out | Katup khusus pemegang/pelepasan Mustika *(atau berbagi kanal jika mekanisme menyatu)*. | `[ALOKASI PIN FINAL]` |
-| **Sensor Gripper** | `PIN_SNS_BLOCK_DETECT` | Digital In (Pull-up) | Limit switch / sensor optik verifikasi blok sudah masuk gripper. | `[ALOKASI PIN FINAL]` |
-| **Sensor Lift** | `PIN_SNS_LIFT_TOP` | Digital In (Pull-up) | Reed switch silinder / limit switch konfirmasi posisi angkat aman (*Zero-Floor-Touch interlock*). | `[ALOKASI PIN FINAL]` |
-| **Keselamatan (Rule 12.2)** | `PIN_ESTOP_SENSE` | Digital In (Pull-up) | Membaca kontak bantu tombol E-Stop fisik (*active-low* / *normally-closed* disarankan agar kabel putus langsung terbaca sebagai E-Stop). | `[ALOKASI PIN FINAL]` |
-| **Indikator Operator** | `PIN_LED_STATUS` & `PIN_BUZZER` | Digital Out / PWM | Menampilkan jumlah blok ($0\text{--}3$), status makro, dan bunyi peringatan *fault*/interlock. | `[ALOKASI PIN FINAL]` |
-
-### 4.3 Slot Ekspansi Sensor Navigasi Opsional (Rencana)
-Disiapkan secara modular agar bisa ditambahkan tanpa mengubah pemetaan pin inti:
-* **Array Sensor ToF (VL53L0X/VL53L1X)**: Disiapkan pada bus `Wire` (I2C0 Teensy) dengan *I2C multiplexer* (TCA9548A) atau pin `XSHUT` terpisah untuk *wall-following* Koridor Barat, penjaga tepi Ramp, dan relokalisasi dinding L1.
-* **2D LiDAR (Jika memakai SBC di masa depan)**: Terhubung langsung ke port USB SBC ROS 2 (bukan ke Teensy), sehingga tidak membebani *bandwidth* serial micro-ROS.
+### 4.2 Matriks Penggunaan Sensor pada EKF (`robot_localization`)
+Mode EKF dikunci pada **`two_d_mode: true`** dengan frekuensi $50\text{ Hz}$:
+* **Input `/wheel/odom`**: Mengisi kecepatan linear (`vx`, `vy`) dan posisi relatif (`x`, `y`) jika telah terkalibrasi baik, serta `vyaw` sebagai pembanding.
+* **Input `/imu/data`**: Mengisi orientasi absolut lokal (`yaw`) dan kecepatan sudut (`vyaw`) dengan kovarians kecil karena IMU jauh lebih tahan *slip* roda dibanding odometri swerve.
+* **Aturan Penyetelan Kovarians**: Nilai kovarians odometri roda wajib diperbesar secara dinamis (atau disetel konservatif) ketika *pitch* IMU mendeteksi robot berada di tanjakan Ramp ($9.7^\circ$) karena potensi selip roda lebih tinggi.
 
 ---
 
-## 5. Checklist Verifikasi Sebelum Menyalakan Daya Penuh
-1. Pastikan seluruh ground logika (`GND`) Teensy, 3 STM32, dan IMU terhubung bersih, sementara ground daya motor & solenoid terpisah titik pertemuan (*star ground*) untuk meminimalkan *noise* I2C.
-2. Tempel label fisik `MOD 1 (S5)`, `MOD 2 (S4)`, `MOD 3 (S3)` pada rangka setiap modul swerve.
-3. Uji pembacaan `PIN_ESTOP_SENSE` dengan kabel dicabut: sistem wajib menganggapnya sebagai kondisi `ESTOP` (*fail-safe*).
-4. Catat seluruh nilai hasil pengukuran ($r_x, r_y$, `STEER_ZERO_DEG`, `DRIVE_TICKS_PER_REV`, dan $D_{\text{wheel}}$) kembali ke dokumen ini setiap kali ada perubahan mekanik.
+## 5. Kontrak Prioritas Perintah Kecepatan
+
+Untuk menjamin keselamatan robot semi-otomatis, perintah gerak memiliki hierarki prioritas ketat dari tertinggi ke terendah:
+
+1. **Prioritas 0 — E-Stop Fisik (`ESTOP`)**: Daya aktuator terputus di hardware; Teensy dan ROS 2 mengunci target kecepatan ke nol.
+2. **Prioritas 1 — Joystick USB Host Teensy (`MANUAL_OVERRIDE`)**: Selalu menang di level firmware Teensy. Begitu stick bergerak di luar *deadzone*, Teensy langsung memutus eksekusi `/cmd_vel` dari ROS 2 dan menerbitkan `/tr/joy_override = true`.
+3. **Prioritas 2 — Pagar Virtual & Pembatas Keamanan (`SAFETY_CLAMP`)**: Memotong komponen vektor kecepatan yang mendorong proyeksi robot melewati batas terlarang (misal $x > 2500\text{ mm}$ di Transfer Area sisi Merah) dan membatasi kecepatan saat mode Ramp atau membawa blok.
+4. **Prioritas 3 — Perintah ROS 2 (`twist_mux` $\rightarrow$ `/cmd_vel`)**: Hanya diteruskan Teensy ke kinematika ketika `/tr/joy_override = false`, tidak ada E-Stop, dan paket `/cmd_vel` belum melewati batas *timeout* ($200\text{ ms}$).
