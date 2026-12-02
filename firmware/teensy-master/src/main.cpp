@@ -127,7 +127,7 @@ void loop() {
 
   // 2. Baca joystick (jika terputus -> netral & aman)
   tr::Twist2D twist{0.0f, 0.0f, 0.0f};
-  const bool joy_connected = g_joy.available();
+  const bool joy_connected = static_cast<bool>(g_joy);
   bool stick_neutral = true;
   uint32_t buttons = 0;
   bool rearm_pressed = false;
@@ -155,7 +155,8 @@ void loop() {
 
   // 4. Kontrol Gripper
   if (g_estop_latched) {
-    g_gripper_hw.stop();
+      g_gripper_fsm.trigger_retry(now_ms);
+      g_gripper_hw.stop();
   } else {
     const bool chassis_stationary =
         (std::fabs(twist.vx) < 1e-3f && std::fabs(twist.vy) < 1e-3f &&

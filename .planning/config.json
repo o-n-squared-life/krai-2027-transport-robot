@@ -1,0 +1,22 @@
+{
+  "mode": "interactive",
+  "granularity": "standard",
+  "planning": {
+    "commit_docs": false
+  },
+  "git": {
+    "create_tag": false
+  },
+  "parallelization": {
+    "enabled": false
+  },
+  "workflow": {
+    "research": true,
+    "research_before_questions": false,
+    "plan_check": true,
+    "verifier": true,
+    "auto_advance": false,
+    "nyquist_validation": true,
+    "_auto_chain_active": false
+  }
+}
