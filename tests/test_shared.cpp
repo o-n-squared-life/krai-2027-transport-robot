@@ -34,38 +34,51 @@ class FakeLift : public tr::ILiftFeedback {
 };
 
 void test_protocol_roundtrip_and_crc() {
-  tr::ModuleCommand tx_cmd{1.25f, -0.85f, tr::kCmdEnable};
-  uint8_t wire[64]{};
-  const size_t n = tr::encode_frame(tr::MsgType::kModuleCommand, 7, &tx_cmd,
-                                    sizeof(tx_cmd), wire, sizeof(wire));
-  assert(n > 0);
+  tr::Packet tx{};
+  tx.type = tr::MsgType::kModuleCommand;
+  tx.module_id = 2;
+  tx.flags = tr::kCmdEnable;
+  tx.session = 0x12345678;
+  tx.seq = 7;
+  tx.time_ms = 1000;
+  tx.steer_rad = 1.25f;
+  tx.drive_mps = -0.85f;
+  tx.drive_ticks = -1234;
 
-  // 1. Decode frame normal (dengan noise sebelumnya)
+  tr::EncodedFrame wire{};
+  assert(tr::encode_packet(tx, wire));
+  assert(wire.size == tr::kMaxEncodedFrameSize);
+  assert(wire.bytes[wire.size - 1] == tr::kCobsDelimiter);
+
+  // 1. Decode frame normal setelah noise + delimiter sampah
   tr::StreamParser parser;
-  tr::StreamParser::Frame rx{};
-  assert(!parser.feed(0x55, rx));  // noise byte diabaikan
+  tr::Packet rx{};
+  assert(!parser.feed(0x55, rx));
+  assert(!parser.feed(0x00, rx));
   bool got_frame = false;
-  for (size_t i = 0; i < n; ++i) {
-    if (parser.feed(wire[i], rx)) got_frame = true;
+  for (size_t i = 0; i < wire.size; ++i) {
+    if (parser.feed(wire.bytes[i], rx)) got_frame = true;
   }
   assert(got_frame);
   assert(rx.type == tr::MsgType::kModuleCommand);
+  assert(rx.module_id == 2);
+  assert(rx.session == 0x12345678);
   assert(rx.seq == 7);
-  assert(rx.length == sizeof(tr::ModuleCommand));
+  assert(rx.drive_ticks == -1234);
+  assert(approx(rx.steer_rad, 1.25f));
+  assert(approx(rx.drive_mps, -0.85f));
 
-  tr::ModuleCommand rx_cmd{};
-  std::memcpy(&rx_cmd, rx.payload, sizeof(rx_cmd));
-  assert(approx(rx_cmd.steer_rad, 1.25f));
-  assert(approx(rx_cmd.drive_mps, -0.85f));
-  assert(rx_cmd.flags == tr::kCmdEnable);
-
-  // 2. Uji frame korup (flip 1 bit) -> harus ditolak CRC
-  wire[5] ^= 0x01;
+  // 2. Uji frame korup (flip 1 bit) -> ditolak CRC
+  wire.bytes[5] ^= 0x01;
   bool got_corrupt = false;
-  for (size_t i = 0; i < n; ++i) {
-    if (parser.feed(wire[i], rx)) got_corrupt = true;
+  for (size_t i = 0; i < wire.size; ++i) {
+    if (parser.feed(wire.bytes[i], rx)) got_corrupt = true;
   }
   assert(!got_corrupt);
+
+  // 3. Uji nilai NaN -> ditolak sejak encode
+  tx.steer_rad = std::numeric_limits<float>::quiet_NaN();
+  assert(!tr::encode_packet(tx, wire));
 }
 
 void test_kinematics_rep103() {
