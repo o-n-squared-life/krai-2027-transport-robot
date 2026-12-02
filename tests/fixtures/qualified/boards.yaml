@@ -1,0 +1,34 @@
+# FIXTURE SINTETIS untuk test native. Bukan kalibrasi robot.
+version: 1
+synthetic: true
+
+teensy:
+  verified: true
+  module_uarts: [Serial5, Serial4, Serial3]   # modul 1, 2, 3
+  estop_pin: 2
+  gripper_rpwm_pin: 3
+  gripper_lpwm_pin: 4
+
+stm32:
+  verified: true
+  uart_tx: PB6
+  uart_rx: PB7
+  i2c_scl: PB10
+  i2c_sda: PB11
+  id_bit0: PB12
+  id_bit1: PB13
+  drive_encoder_a: PA0    # TIM2 CH1
+  drive_encoder_b: PA1    # TIM2 CH2
+  steer_rpwm: PA8
+  steer_lpwm: PA9
+  drive_rpwm: PB0
+  drive_lpwm: PB1
+
+estop:
+  verified: true
+  active_level: low       # low | high
+  power_cut_verified: true
+
+motor_driver:
+  verified: true
+  safe_state_verified: true   # PWM 0 benar-benar aman di BTS7960

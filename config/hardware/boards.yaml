@@ -1,0 +1,36 @@
+# Peta hardware. Nilai di bawah disalin dari header firmware dan BELUM diverifikasi.
+# Ubah `verified` menjadi true hanya setelah dicek di hardware asli.
+# `TBD` boleh dipakai untuk nilai yang belum diketahui.
+version: 1
+synthetic: false          # true hanya untuk fixture test native
+
+teensy:
+  verified: false
+  module_uarts: [Serial5, Serial4, Serial3]   # modul 1, 2, 3
+  estop_pin: 2
+  gripper_rpwm_pin: 3
+  gripper_lpwm_pin: 4
+
+stm32:
+  verified: false
+  uart_tx: PB6
+  uart_rx: PB7
+  i2c_scl: PB10
+  i2c_sda: PB11
+  id_bit0: PB12
+  id_bit1: PB13
+  drive_encoder_a: PA0    # TIM2 CH1
+  drive_encoder_b: PA1    # TIM2 CH2
+  steer_rpwm: PA8
+  steer_lpwm: PA9
+  drive_rpwm: PB0
+  drive_lpwm: PB1
+
+estop:
+  verified: false
+  active_level: low       # low | high
+  power_cut_verified: false
+
+motor_driver:
+  verified: false
+  safe_state_verified: false   # PWM 0 benar-benar aman di BTS7960

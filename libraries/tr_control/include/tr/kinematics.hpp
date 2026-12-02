@@ -82,6 +82,35 @@ class SwerveKinematics3 {
     }
   }
 
+  // Least-squares twist badan dari ketiga vektor roda terukur.
+  // Return false jika geometri tidak cukup untuk menentukan twist.
+  bool forward(const ModuleTarget (&meas)[3], Twist2D& out) const {
+    float mx = 0.0f, my = 0.0f;
+    for (size_t i = 0; i < 3; ++i) {
+      mx += geom_[i].x / 3.0f;
+      my += geom_[i].y / 3.0f;
+    }
+
+    // Relatif terhadap centroid, translasi dan rotasi menjadi saling lepas
+    float vx = 0.0f, vy = 0.0f, num = 0.0f, den = 0.0f;
+    for (size_t i = 0; i < 3; ++i) {
+      const float angle = meas[i].steer_rad + geom_[i].zero_rad;
+      const float wx = meas[i].speed_mps * std::cos(angle);
+      const float wy = meas[i].speed_mps * std::sin(angle);
+      const float rx = geom_[i].x - mx;
+      const float ry = geom_[i].y - my;
+      vx += wx / 3.0f;
+      vy += wy / 3.0f;
+      num += rx * wy - ry * wx;
+      den += rx * rx + ry * ry;
+    }
+    if (!(den > 1e-6f)) return false;
+
+    const float wz = num / den;
+    out = {vx + wz * my, vy - wz * mx, wz};
+    return true;
+  }
+
  private:
   ModuleGeometry geom_[3]{};
 };
