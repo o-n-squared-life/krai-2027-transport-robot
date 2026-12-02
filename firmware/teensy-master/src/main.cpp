@@ -5,6 +5,7 @@
 
 #include <tr/gripper_fsm.hpp>
 #include <tr/kinematics.hpp>
+#include <tr/link_safety.hpp>
 #include <tr/protocol.hpp>
 
 #include "gripper_adapter.hpp"
@@ -48,7 +49,7 @@ tr::GripperFsm g_gripper_fsm(g_gripper_hw, g_lift_fb);
 
 // --- State Keselamatan & Input ---
 bool g_estop_latched = true;  // mulai latched sampai re-arm eksplisit
-bool g_request_clear_fault = false;
+tr::DriveArming g_arming;
 uint32_t g_prev_buttons = 0;
 
 bool edge_pressed(uint32_t now_btns, uint32_t prev_btns, uint32_t mask) {
@@ -183,8 +184,12 @@ void loop() {
   // 3. Prosedur Re-Arm: E-Stop lepas + stick netral + tombol re-arm ditekan
   if (g_estop_latched && !estop_active && stick_neutral && rearm_pressed) {
     g_estop_latched = false;
-    g_request_clear_fault = true;
   }
+
+  // Izin gerak: hilang saat E-Stop atau modul tidak sehat, pulih lewat re-arm
+  const bool modules_ok = are_modules_healthy(now_ms);
+  g_arming.update(now_ms,
+                  {estop_active, modules_ok, stick_neutral, rearm_pressed});
 
   // 4. Kontrol Gripper
   if (g_estop_latched) {
@@ -246,26 +251,20 @@ void loop() {
       g_feedback[2].steer_rad,
   };
 
-  const bool modules_ok = are_modules_healthy(now_ms);
   tr::ModuleTarget targets[3]{};
   uint8_t cmd_flags = tr::kCmdNone;
 
-  if (!g_estop_latched && joy_connected && modules_ok) {
+  if (g_arming.motion_allowed() && joy_connected) {
     g_kinematics.inverse(twist, current_steer, targets, master_cfg::kMaxWheelMps);
     cmd_flags = tr::kCmdEnable;
-    if (g_request_clear_fault) {
-      cmd_flags |= tr::kCmdClearFault;
-      g_request_clear_fault = false;
-    }
   } else {
     // Aman: drive = 0, steering hold sudut terakhir
     for (int i = 0; i < 3; ++i) {
       targets[i].speed_mps = 0.0f;
       targets[i].steer_rad = current_steer[i];
     }
-    if (!g_estop_latched && g_request_clear_fault) {
-      cmd_flags |= tr::kCmdClearFault;
-      g_request_clear_fault = false;
+    if (g_arming.send_clear_fault()) {
+      cmd_flags = tr::kCmdClearFault;
     }
   }
 

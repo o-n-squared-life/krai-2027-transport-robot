@@ -3,6 +3,7 @@
 #include <cstdint>
 
 #include <tr/kinematics.hpp>
+#include <tr/link_safety.hpp>
 #include <tr/protocol.hpp>
 #include "module_config.hpp"
 
@@ -115,7 +116,7 @@ void process_uart_rx(uint32_t now_ms) {
     g_last_cmd_ms = now_ms;
 
     if (pkt.flags & tr::kCmdClearFault) {
-      g_fault = g_homed ? tr::kFaultNone : tr::kFaultUnhomed;
+      g_fault = tr::fault_after_clear(g_homed);
     }
 
     if (pkt.flags & tr::kCmdEnable) {
@@ -224,22 +225,20 @@ void loop() {
   const bool link_stale =
       !g_has_cmd || ((now_ms - g_last_cmd_ms) > tr::kWatchdogTimeoutMs);
   if (link_stale) {
-    g_target_drive_mps = 0.0f;  // drive = 0, steering hold sudut terakhir
-    if (g_homed) {
-      g_fault = tr::kFaultWatchdog;
-    }
+    g_target_drive_mps = 0.0f;
   }
+  g_fault = tr::fault_after_watchdog(g_fault, link_stale, g_homed);
 
-  const bool enable_drive =
-      !link_stale && g_homed && ((g_cmd_flags & tr::kCmdEnable) != 0);
-  const bool enable_steer = g_homed && ((g_cmd_flags & tr::kCmdEnable) != 0);
+  // Link basi atau fault ter-latch mematikan PWM steering dan drive
+  const bool outputs_enabled = tr::module_outputs_enabled(
+      link_stale, g_homed, g_fault, g_cmd_flags);
 
   // Loop steering 500 Hz (2000 us)
   static uint32_t last_steer_us = 0;
   if ((now_us - last_steer_us) >= 2000) {
     const float dt_s = (now_us - last_steer_us) * 1e-6f;
     last_steer_us = now_us;
-    run_steer_loop(dt_s, enable_steer);
+    run_steer_loop(dt_s, outputs_enabled);
   }
 
   // Loop drive + feedback 100 Hz (10000 us)
@@ -247,7 +246,7 @@ void loop() {
   if ((now_us - last_drive_us) >= 10000) {
     const float dt_s = (now_us - last_drive_us) * 1e-6f;
     last_drive_us = now_us;
-    run_drive_loop(dt_s, enable_drive);
+    run_drive_loop(dt_s, outputs_enabled);
     send_feedback(now_ms);
   }
 }
