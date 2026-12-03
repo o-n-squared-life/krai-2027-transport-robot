@@ -6,10 +6,14 @@
 #include <tr/gripper_fsm.hpp>
 #include <tr/kinematics.hpp>
 #include <tr/link_safety.hpp>
+#include <tr/odometry.hpp>
 #include <tr/protocol.hpp>
 
 #include "gripper_adapter.hpp"
 #include "master_config.hpp"
+#ifdef TR_ENABLE_MICROROS
+#include "ros_bridge.hpp"
+#endif
 
 namespace {
 
@@ -50,6 +54,11 @@ tr::GripperFsm g_gripper_fsm(g_gripper_hw, g_lift_fb);
 // --- State Keselamatan & Input ---
 bool g_estop_latched = true;  // mulai latched sampai re-arm eksplisit
 tr::DriveArming g_arming;
+#ifdef TR_ENABLE_MICROROS
+master_hw::RosBridge g_ros;
+tr::WheelOdometry g_odom;
+constexpr uint32_t kOdomMaxFeedbackAgeMs = 50;  // ICD: data modul basi
+#endif
 uint32_t g_prev_buttons = 0;
 
 bool edge_pressed(uint32_t now_btns, uint32_t prev_btns, uint32_t mask) {
@@ -102,6 +111,24 @@ bool are_modules_healthy(uint32_t now_ms) {
   return true;
 }
 
+#ifdef TR_ENABLE_MICROROS
+// Odometri hanya dari tiga modul yang segar dan homed; tidak ada data karangan
+bool update_odometry(uint32_t now_ms) {
+  tr::ModuleTarget meas[3]{};
+  bool valid = true;
+  for (int i = 0; i < 3; ++i) {
+    valid = valid && g_has_fb[i] &&
+            (now_ms - g_last_fb_ms[i]) <= kOdomMaxFeedbackAgeMs &&
+            (g_feedback[i].flags & kFbHomedBit) != 0;
+    meas[i].steer_rad = g_feedback[i].steer_rad;
+    meas[i].speed_mps = g_feedback[i].drive_mps;
+  }
+  tr::Twist2D twist{};
+  valid = valid && g_kinematics.forward(meas, twist);
+  return g_odom.update(micros(), valid, twist);
+}
+#endif
+
 void send_module_cmd(int idx, const tr::ModuleTarget& target, uint8_t flags,
                      uint32_t now_ms) {
   tr::Packet pkt{};
@@ -136,6 +163,9 @@ void setup() {
   }
 
   g_usb.begin();
+#ifdef TR_ENABLE_MICROROS
+  g_ros.begin();
+#endif
 }
 
 void loop() {
@@ -271,4 +301,11 @@ void loop() {
   for (int i = 0; i < 3; ++i) {
     send_module_cmd(i, targets[i], cmd_flags, now_ms);
   }
+
+#ifdef TR_ENABLE_MICROROS
+  // Setelah perintah modul terkirim, agar jalur manual didahulukan
+  const bool odom_valid = update_odometry(now_ms);
+  g_ros.spin(now_ms, g_arming.motion_allowed(), estop_active,
+             joy_connected && !stick_neutral, g_odom, odom_valid);
+#endif
 }
