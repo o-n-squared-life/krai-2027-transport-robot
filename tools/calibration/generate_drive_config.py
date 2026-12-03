@@ -23,7 +23,7 @@ STM32_TIMERS = {
 STM32_PINS = {f"PA{i}" for i in range(16)} | {f"PB{i}" for i in range(16)} | {"PC13", "PC14", "PC15"}
 STM32_FIXED = {"uart_tx": "PB6", "uart_rx": "PB7", "i2c_scl": "PB10", "i2c_sda": "PB11"}
 PWM_ROLES = ("steer_rpwm", "steer_lpwm", "drive_rpwm", "drive_lpwm")
-STM32_ROLES = tuple(STM32_FIXED) + ("id_bit0", "id_bit1", "drive_encoder_a", "drive_encoder_b") + PWM_ROLES
+STM32_ROLES = tuple(STM32_FIXED) + ("id_bit0", "id_bit1", "drive_encoder_a", "drive_encoder_b", "reed_switch") + PWM_ROLES
 
 TEENSY_PWM = set(range(0, 16)) | {18, 19, 22, 23, 24, 25, 28, 29, 33, 36, 37}
 TEENSY_UART_PINS = {"Serial3": (14, 15), "Serial4": (16, 17), "Serial5": (20, 21)}
@@ -92,22 +92,14 @@ def check_stm32(c, sec):
         if role in STM32_FIXED and pin != STM32_FIXED[role]:
             raise ConfigError(f"stm32.{role} harus {STM32_FIXED[role]} (ADR-003)")
 
-    pwm_timers = set()
     for role in PWM_ROLES:
-        if pins[role] is not None:
-            if pins[role] not in STM32_TIMERS:
-                raise ConfigError(f"stm32.{role}: {pins[role]} tidak punya channel timer")
-            pwm_timers.add(STM32_TIMERS[pins[role]][0])
+        if pins[role] is not None and pins[role] not in STM32_TIMERS:
+            raise ConfigError(f"stm32.{role}: {pins[role]} tidak punya channel timer")
 
+    # Encoder didekode lewat interrupt; pada STM32F1 nomor garis EXTI = nomor pin
     a, b = pins["drive_encoder_a"], pins["drive_encoder_b"]
-    if a is not None and b is not None:
-        ta, tb = STM32_TIMERS.get(a), STM32_TIMERS.get(b)
-        if not ta or not tb or ta[0] != tb[0] or (ta[1], tb[1]) != (1, 2):
-            raise ConfigError("encoder drive wajib CH1 dan CH2 pada satu timer")
-        if ta[0] != 2:
-            raise ConfigError("firmware saat ini hanya mendukung encoder di TIM2 (PA0/PA1)")
-        if ta[0] in pwm_timers:
-            raise ConfigError(f"TIM{ta[0]} dipakai encoder sekaligus PWM")
+    if a is not None and b is not None and a[2:] == b[2:]:
+        raise ConfigError("encoder drive A dan B memakai garis EXTI yang sama")
     return pins
 
 

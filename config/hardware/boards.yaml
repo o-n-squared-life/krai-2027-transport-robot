@@ -19,12 +19,13 @@ stm32:
   i2c_sda: PB11
   id_bit0: PB12
   id_bit1: PB13
-  drive_encoder_a: PA0    # TIM2 CH1
-  drive_encoder_b: PA1    # TIM2 CH2
-  steer_rpwm: PA8
-  steer_lpwm: PA9
-  drive_rpwm: PB0
-  drive_lpwm: PB1
+  drive_encoder_a: PB14    # interrupt EXTI
+  drive_encoder_b: PB15    # interrupt EXTI
+  steer_rpwm: PA6
+  steer_lpwm: PB1
+  drive_rpwm: PA7
+  drive_lpwm: PB0
+  reed_switch: PA8
 
 estop:
   verified: false
