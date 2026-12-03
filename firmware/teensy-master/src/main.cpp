@@ -10,6 +10,9 @@
 
 #include "gripper_adapter.hpp"
 #include "master_config.hpp"
+#ifdef TR_ENABLE_MICROROS
+#include "ros_bridge.hpp"
+#endif
 
 namespace {
 
@@ -50,6 +53,9 @@ tr::GripperFsm g_gripper_fsm(g_gripper_hw, g_lift_fb);
 // --- State Keselamatan & Input ---
 bool g_estop_latched = true;  // mulai latched sampai re-arm eksplisit
 tr::DriveArming g_arming;
+#ifdef TR_ENABLE_MICROROS
+master_hw::RosBridge g_ros;
+#endif
 uint32_t g_prev_buttons = 0;
 
 bool edge_pressed(uint32_t now_btns, uint32_t prev_btns, uint32_t mask) {
@@ -136,6 +142,9 @@ void setup() {
   }
 
   g_usb.begin();
+#ifdef TR_ENABLE_MICROROS
+  g_ros.begin();
+#endif
 }
 
 void loop() {
@@ -271,4 +280,10 @@ void loop() {
   for (int i = 0; i < 3; ++i) {
     send_module_cmd(i, targets[i], cmd_flags, now_ms);
   }
+
+#ifdef TR_ENABLE_MICROROS
+  // Setelah perintah modul terkirim, agar jalur manual didahulukan
+  g_ros.spin(now_ms, g_arming.motion_allowed(), estop_active,
+             joy_connected && !stick_neutral);
+#endif
 }
