@@ -21,11 +21,20 @@ constexpr uint32_t kUartRxPin = PB7;
 constexpr uint32_t kUartTxPin = PB6;
 constexpr uint32_t kUartBaud = 115200;  // naikkan ke 460800 setelah kabel teruji
 
-// --- Pin Driver Motor BTS7960 (TBD: sesuaikan wiring final) ---
-constexpr uint8_t kSteerRpwm = PA8;
-constexpr uint8_t kSteerLpwm = PA9;
-constexpr uint8_t kDriveRpwm = PB0;
-constexpr uint8_t kDriveLpwm = PB1;
+// --- Pin Driver Motor BTS7960 (sesuai wiring robot) ---
+constexpr uint8_t kSteerRpwm = PA6;
+constexpr uint8_t kSteerLpwm = PB1;
+constexpr uint8_t kDriveRpwm = PA7;  // IN_A
+constexpr uint8_t kDriveLpwm = PB0;  // IN_B
+
+// --- Encoder drive kuadratur (didekode lewat interrupt, bukan timer) ---
+// Jika tanda kecepatan terbalik terhadap arah motor, tukar A dan B di sini
+constexpr uint32_t kDriveEncA = PB14;
+constexpr uint32_t kDriveEncB = PB15;
+
+// Reed switch homing (NC). Belum dipakai: sudut steering dari AS5600.
+// Jangan dipakai sebagai output.
+constexpr uint32_t kReedSwitchPin = PA8;
 
 // --- Parameter Fisik & Kontrol (TBD: isi setelah kalibrasi fisik) ---
 constexpr float kWheelDiameterM = 0.0985f;

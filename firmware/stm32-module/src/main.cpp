@@ -8,7 +8,7 @@
 #include "module_config.hpp"
 
 #include "as5600_driver.hpp"
-#include "encoder_tim2.hpp"
+#include "drive_encoder.hpp"
 
 #define TEENSY_SERIAL Serial1
 
@@ -22,7 +22,7 @@ uint8_t g_wire_module_id = 1;  // 1..3 untuk field Packet::module_id
 slave_cfg::PerModuleParams g_params{};
 
 slave_hw::As5600Driver g_as5600(slave_cfg::kAs5600Sda, slave_cfg::kAs5600Scl);
-slave_hw::DriveEncoderTim2 g_drive_enc;
+slave_hw::DriveEncoder g_drive_enc;
 int32_t g_prev_drive_ticks = 0;
 uint8_t g_sensor_err_count = 0;
 
@@ -201,7 +201,7 @@ void setup() {
   TEENSY_SERIAL.setTx(slave_cfg::kUartTxPin);
   TEENSY_SERIAL.begin(slave_cfg::kUartBaud);
 
-  g_drive_enc.begin();
+  g_drive_enc.begin(slave_cfg::kDriveEncA, slave_cfg::kDriveEncB);
   g_as5600.begin();
   
   float init_rad = 0.0f;
