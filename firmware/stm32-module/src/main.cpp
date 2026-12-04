@@ -1,252 +1,215 @@
 #include <Arduino.h>
-#include <cmath>
 #include <cstdint>
 
-#include <tr/kinematics.hpp>
-#include <tr/link_safety.hpp>
-#include <tr/protocol.hpp>
-#include "module_config.hpp"
+#include <tr/simple_link.hpp>
+#include <tr/steering.hpp>
 
 #include "as5600_driver.hpp"
-#include "drive_encoder.hpp"
+#include "module_config.hpp"
 
 #define TEENSY_SERIAL Serial1
 
 namespace {
 
-constexpr uint8_t kFbHomedBit = 0x80;
-constexpr uint8_t kFbFaultMask = 0x7F;
+using namespace slave_cfg;
 
-uint8_t g_module_idx = 0;      // 0..2 untuk indeks array kModules
-uint8_t g_wire_module_id = 1;  // 1..3 untuk field Packet::module_id
-slave_cfg::PerModuleParams g_params{};
+enum class Mode : uint8_t { kHoming, kReady, kFault };
 
-slave_hw::As5600Driver g_as5600(slave_cfg::kAs5600Sda, slave_cfg::kAs5600Scl);
-slave_hw::DriveEncoder g_drive_enc;
-int32_t g_prev_drive_ticks = 0;
-uint8_t g_sensor_err_count = 0;
+slave_hw::As5600Driver g_as5600(kAs5600Sda, kAs5600Scl);
+tr::ReedHoming g_homing(kHomingTimeoutMs);
+tr::SteerGuard g_guard(kGuardErrorDeg, kGuardTimeMs);
+tr::simple::Parser g_parser;
+tr::simple::DriveCmd g_cmd{0.0f, 0.0f};
 
-tr::StreamParser g_parser;
-uint32_t g_active_session = 1;
-uint32_t g_last_rx_seq = 0;
-uint8_t g_cmd_flags = tr::kCmdNone;
+Mode g_mode = Mode::kHoming;
+const char* g_fault = "-";
 bool g_has_cmd = false;
 uint32_t g_last_cmd_ms = 0;
-uint32_t g_tx_seq = 0;
 
-// State kontrol
-float g_target_steer_rad = 0.0f;
-float g_target_drive_mps = 0.0f;
-float g_measured_steer_rad = 0.0f;
-float g_measured_drive_mps = 0.0f;
-int32_t g_drive_ticks = 0;
+float g_zero_deg = kSteerZeroDeg;
+float g_angle_deg = 0.0f;
+uint8_t g_sensor_errors = 0;
+float g_steer_out = 0.0f;
+float g_drive_out = 0.0f;
 
-// Pengaman: tetap false sampai driver AS5600/encoder steering terpasang
-bool g_homed = false;
-uint8_t g_fault = tr::kFaultUnhomed;
-
-float g_steer_integral = 0.0f;
-float g_steer_prev_err = 0.0f;
-
-// Driver BTS7960: pwm dalam rentang [-255, 255]
-void set_bts7960(uint8_t rpwm_pin, uint8_t lpwm_pin, float pwm) {
+void set_bts7960(uint8_t rpwm, uint8_t lpwm, float pwm) {
   if (pwm > 255.0f) pwm = 255.0f;
   if (pwm < -255.0f) pwm = -255.0f;
-
-  if (pwm > 1.0f) {
-    analogWrite(rpwm_pin, static_cast<int>(pwm));
-    analogWrite(lpwm_pin, 0);
-  } else if (pwm < -1.0f) {
-    analogWrite(rpwm_pin, 0);
-    analogWrite(lpwm_pin, static_cast<int>(-pwm));
-  } else {
-    analogWrite(rpwm_pin, 0);
-    analogWrite(lpwm_pin, 0);
-  }
+  analogWrite(rpwm, pwm > 0.0f ? static_cast<int>(pwm) : 0);
+  analogWrite(lpwm, pwm < 0.0f ? static_cast<int>(-pwm) : 0);
 }
 
-float read_steer_angle_rad() {
-  float rad = g_measured_steer_rad;
-  if (g_as5600.read_angle_rad(g_params.as5600_zero_rad, g_params.steer_dir, rad)) {
-    g_sensor_err_count = 0;
-    return rad;
-  }
-  // Jika I2C gagal 5x berturut-turut -> fault sensor & hentikan gerak
-  if (++g_sensor_err_count >= 5) {
-    g_homed = false;
-    g_fault = tr::kFaultSensor;
-  }
-  return g_measured_steer_rad;
+void set_steer(float pwm) {
+  g_steer_out = pwm;
+  set_bts7960(kSteerRpwm, kSteerLpwm, pwm * kSteerMotorSign);
 }
 
-float read_drive_speed_mps(float dt_s) {
-  const int8_t enc_sign = (g_params.drive_dir >= 0.0f) ? 1 : -1;
-  g_drive_ticks = g_drive_enc.update(enc_sign);
-  if (dt_s <= 0.0f) return 0.0f;
-
-  const int32_t dticks = g_drive_ticks - g_prev_drive_ticks;
-  g_prev_drive_ticks = g_drive_ticks;
-  const float rev_per_s =
-      (static_cast<float>(dticks) / slave_cfg::kDriveTicksPerRev) / dt_s;
-  return rev_per_s * (tr::kPi * slave_cfg::kWheelDiameterM);
+void set_drive(float pwm) {
+  g_drive_out = pwm;
+  set_bts7960(kDriveRpwm, kDriveLpwm, pwm * kDriveMotorSign);
 }
 
-void process_uart_rx(uint32_t now_ms) {
-  tr::Packet pkt{};
+void fault(const char* reason) {
+  g_mode = Mode::kFault;
+  g_fault = reason;
+  set_steer(0.0f);
+  set_drive(0.0f);
+}
+
+bool reed_active() { return digitalRead(kReedSwitchPin) == kReedActiveLevel; }
+
+void read_commands(uint32_t now_ms) {
   while (TEENSY_SERIAL.available() > 0) {
     const uint8_t b = static_cast<uint8_t>(TEENSY_SERIAL.read());
-    if (!g_parser.feed(b, pkt)) {
-      continue;
+    if (g_parser.feed(b, g_cmd)) {
+      g_has_cmd = true;
+      g_last_cmd_ms = now_ms;
     }
-    if (pkt.type != tr::MsgType::kModuleCommand ||
-        pkt.module_id != g_wire_module_id) {
-      continue;
+  }
+}
+
+void run_homing(uint32_t now_ms) {
+  if (kUseAs5600) {
+    // Motor tidak boleh berputar sebelum sensor sudut terbukti terbaca
+    static uint32_t last_check_ms = 0;
+    static bool sensor_ok = false;
+    if (!sensor_ok) {
+      if ((now_ms - last_check_ms) < 200) return;
+      last_check_ms = now_ms;
+      float raw = 0.0f;
+      sensor_ok = g_as5600.magnet_detected() && g_as5600.read_raw_deg(raw);
+      if (!sensor_ok) return;
     }
+  }
 
-    // Tolak replay/duplikat pada session yang sama; terima session baru saat Master reboot
-    if (g_has_cmd && pkt.session == g_active_session &&
-        pkt.seq <= g_last_rx_seq) {
-      continue;
+  if (!kUseReed) {
+    g_mode = Mode::kReady;
+    return;
+  }
+
+  const auto state = g_homing.update(now_ms, reed_active());
+  set_steer(g_homing.rotating() ? kHomingPwm : 0.0f);
+
+  if (state == tr::ReedHoming::State::kFailed) {
+    fault("HOMING TIMEOUT");
+  } else if (state == tr::ReedHoming::State::kDone) {
+    if (kUseAs5600) {
+      float raw = 0.0f;
+      if (!g_as5600.read_raw_deg(raw)) {
+        fault("AS5600");
+        return;
+      }
+      // Sudut pada tepi reed didefinisikan sebagai kReedOffsetDeg
+      g_zero_deg = raw - kReedOffsetDeg * kSensorSign;
     }
+    g_mode = Mode::kReady;
+  }
+}
 
-    g_active_session = pkt.session;
-    g_last_rx_seq = pkt.seq;
-    g_cmd_flags = pkt.flags;
-    g_has_cmd = true;
-    g_last_cmd_ms = now_ms;
+void run_steering(uint32_t now_ms, bool link_ok) {
+  float raw = 0.0f;
+  if (!g_as5600.read_raw_deg(raw)) {
+    if (++g_sensor_errors >= 5) fault("AS5600");
+    return;
+  }
+  g_sensor_errors = 0;
+  g_angle_deg = tr::wrap_deg((raw - g_zero_deg) * kSensorSign);
 
-    if (pkt.flags & tr::kCmdClearFault) {
-      g_fault = tr::fault_after_clear(g_homed);
-    }
+  if (!link_ok) {
+    g_guard.pause();
+    set_steer(0.0f);
+    return;
+  }
+  const float error = tr::wrap_deg(g_cmd.angle_deg - g_angle_deg);
+  if (g_guard.update(now_ms, error)) {
+    fault("STEER TIDAK SAMPAI TARGET");
+    return;
+  }
+  set_steer(tr::steer_pwm(error, kSteerKp, kSteerDeadbandDeg, kSteerMinPwm));
+}
 
-    if (pkt.flags & tr::kCmdEnable) {
-      g_target_steer_rad = tr::wrap_angle(pkt.steer_rad);
-      g_target_drive_mps = pkt.drive_mps;
+void print_status(uint32_t now_ms) {
+  static uint32_t last_ms = 0;
+  if ((now_ms - last_ms) < 200) return;
+  last_ms = now_ms;
+
+  Serial.print(g_mode == Mode::kReady    ? "SIAP"
+               : g_mode == Mode::kHoming ? "HOMING"
+                                         : "FAULT ");
+  if (g_mode == Mode::kFault) Serial.print(g_fault);
+  if (kUseAs5600) {
+    float raw = 0.0f;
+    Serial.print(" magnet=");
+    Serial.print(g_as5600.magnet_detected() ? 1 : 0);
+    Serial.print(" mentah=");
+    if (g_as5600.read_raw_deg(raw)) {
+      Serial.print(raw, 2);
+      Serial.print(" sudut=");
+      Serial.print(tr::wrap_deg((raw - g_zero_deg) * kSensorSign), 2);
     } else {
-      // Disable -> drive 0, steering hold sudut terakhir
-      g_target_drive_mps = 0.0f;
+      Serial.print("GAGAL");
     }
   }
-}
-
-void send_feedback(uint32_t now_ms) {
-  tr::Packet fb{};
-  fb.type = tr::MsgType::kModuleFeedback;
-  fb.module_id = g_wire_module_id;
-  fb.flags = (g_homed ? kFbHomedBit : 0) | (g_fault & kFbFaultMask);
-  fb.session = g_active_session;
-  fb.seq = ++g_tx_seq;
-  fb.time_ms = now_ms;
-  fb.steer_rad = g_measured_steer_rad;
-  fb.drive_mps = g_measured_drive_mps;
-  fb.drive_ticks = g_drive_ticks;
-
-  tr::EncodedFrame wire{};
-  if (tr::encode_packet(fb, wire)) {
-    TEENSY_SERIAL.write(wire.bytes, wire.size);
-  }
-}
-
-void run_steer_loop(float dt_s, bool allow_motion) {
-  g_measured_steer_rad = read_steer_angle_rad();
-  if (!allow_motion || dt_s <= 0.0f) {
-    g_steer_integral = 0.0f;
-    set_bts7960(slave_cfg::kSteerRpwm, slave_cfg::kSteerLpwm, 0.0f);
-    return;
-  }
-
-  const float err = tr::wrap_angle(g_target_steer_rad - g_measured_steer_rad);
-  g_steer_integral += err * dt_s;
-  if (g_steer_integral > 0.5f) g_steer_integral = 0.5f;
-  if (g_steer_integral < -0.5f) g_steer_integral = -0.5f;
-
-  const float deriv = (err - g_steer_prev_err) / dt_s;
-  g_steer_prev_err = err;
-
-  const float pwm = (slave_cfg::kSteerKp * err +
-                     slave_cfg::kSteerKi * g_steer_integral +
-                     slave_cfg::kSteerKd * deriv) *
-                    g_params.steer_dir;
-  set_bts7960(slave_cfg::kSteerRpwm, slave_cfg::kSteerLpwm, pwm);
-}
-
-void run_drive_loop(float dt_s, bool allow_motion) {
-  g_measured_drive_mps = read_drive_speed_mps(dt_s);
-  if (!allow_motion) {
-    set_bts7960(slave_cfg::kDriveRpwm, slave_cfg::kDriveLpwm, 0.0f);
-    return;
-  }
-
-  // Feedforward proporsional sementara (tambah kS/kV/kA + PI setelah encoder drive terpasang)
-  const float pwm =
-      (g_target_drive_mps / slave_cfg::kMaxWheelMps) * 255.0f * g_params.drive_dir;
-  set_bts7960(slave_cfg::kDriveRpwm, slave_cfg::kDriveLpwm, pwm);
+  Serial.print(" reed=");
+  Serial.print(digitalRead(kReedSwitchPin));
+  Serial.print(" link=");
+  Serial.print(g_has_cmd && (now_ms - g_last_cmd_ms) <= tr::simple::kCmdTimeoutMs);
+  Serial.print(" target=");
+  Serial.print(g_cmd.angle_deg, 1);
+  Serial.print(" speed=");
+  Serial.print(g_cmd.speed_pwm, 0);
+  Serial.print(" pwm_steer=");
+  Serial.print(g_steer_out, 0);
+  Serial.print(" pwm_drive=");
+  Serial.println(g_drive_out, 0);
 }
 
 }  // namespace
 
 void setup() {
-  g_module_idx = slave_cfg::read_module_id();
-  g_wire_module_id = static_cast<uint8_t>(g_module_idx + 1);
-  g_params = slave_cfg::kModules[g_module_idx];
+  pinMode(kSteerRpwm, OUTPUT);
+  pinMode(kSteerLpwm, OUTPUT);
+  pinMode(kDriveRpwm, OUTPUT);
+  pinMode(kDriveLpwm, OUTPUT);
+  set_steer(0.0f);
+  set_drive(0.0f);
 
-  pinMode(slave_cfg::kSteerRpwm, OUTPUT);
-  pinMode(slave_cfg::kSteerLpwm, OUTPUT);
-  pinMode(slave_cfg::kDriveRpwm, OUTPUT);
-  pinMode(slave_cfg::kDriveLpwm, OUTPUT);
-  set_bts7960(slave_cfg::kSteerRpwm, slave_cfg::kSteerLpwm, 0.0f);
-  set_bts7960(slave_cfg::kDriveRpwm, slave_cfg::kDriveLpwm, 0.0f);
+  Serial.begin(115200);  // debug lewat USB STM32
 
-  TEENSY_SERIAL.setRx(slave_cfg::kUartRxPin);
-  TEENSY_SERIAL.setTx(slave_cfg::kUartTxPin);
-  TEENSY_SERIAL.begin(slave_cfg::kUartBaud);
+  TEENSY_SERIAL.setRx(kUartRxPin);
+  TEENSY_SERIAL.setTx(kUartTxPin);
+  TEENSY_SERIAL.begin(tr::simple::kBaud);
 
-  g_drive_enc.begin(slave_cfg::kDriveEncA, slave_cfg::kDriveEncB);
-  g_as5600.begin();
-  
-  float init_rad = 0.0f;
-  if (g_as5600.read_angle_rad(g_params.as5600_zero_rad, g_params.steer_dir, init_rad)) {
-    g_measured_steer_rad = init_rad;
-    g_target_steer_rad = init_rad;
-    g_homed = true;
-    g_fault = tr::kFaultNone;
-  } else {
-    g_homed = false;
-    g_fault = tr::kFaultSensor;
-  }
+  if (kUseAs5600) g_as5600.begin();
+  if (kUseReed) pinMode(kReedSwitchPin, INPUT_PULLUP);
+  if (!kUseAs5600 && !kUseReed) g_mode = Mode::kReady;
 }
 
 void loop() {
   const uint32_t now_ms = millis();
   const uint32_t now_us = micros();
 
-  process_uart_rx(now_ms);
+  read_commands(now_ms);
+  const bool link_ok =
+      g_has_cmd && (now_ms - g_last_cmd_ms) <= tr::simple::kCmdTimeoutMs;
 
-  const bool link_stale =
-      !g_has_cmd || ((now_ms - g_last_cmd_ms) > tr::kWatchdogTimeoutMs);
-  if (link_stale) {
-    g_target_drive_mps = 0.0f;
-  }
-  g_fault = tr::fault_after_watchdog(g_fault, link_stale, g_homed);
-
-  // Link basi atau fault ter-latch mematikan PWM steering dan drive
-  const bool outputs_enabled = tr::module_outputs_enabled(
-      link_stale, g_homed, g_fault, g_cmd_flags);
-
-  // Loop steering 500 Hz (2000 us)
+  // Homing dan steering 500 Hz. analogWrite sengaja tidak dipanggil tiap loop.
   static uint32_t last_steer_us = 0;
   if ((now_us - last_steer_us) >= 2000) {
-    const float dt_s = (now_us - last_steer_us) * 1e-6f;
     last_steer_us = now_us;
-    run_steer_loop(dt_s, outputs_enabled);
+    if (g_mode == Mode::kHoming) {
+      run_homing(now_ms);
+    } else if (g_mode == Mode::kReady && kUseAs5600) {
+      run_steering(now_ms, link_ok);
+    }
   }
 
-  // Loop drive + feedback 100 Hz (10000 us)
+  // Drive open-loop 100 Hz
   static uint32_t last_drive_us = 0;
   if ((now_us - last_drive_us) >= 10000) {
-    const float dt_s = (now_us - last_drive_us) * 1e-6f;
     last_drive_us = now_us;
-    run_drive_loop(dt_s, outputs_enabled);
-    send_feedback(now_ms);
+    if (g_mode == Mode::kReady) set_drive(link_ok ? g_cmd.speed_pwm : 0.0f);
   }
+
+  print_status(now_ms);
 }

@@ -1,68 +1,60 @@
 #pragma once
 
+// Satu firmware untuk ketiga modul (tanpa ID). Beda nilai nol antar modul
+// diatur di master_config.hpp (kSteerTrimDeg).
+
 #include <Arduino.h>
 #include <cstdint>
 
 namespace slave_cfg {
 
-    // Ganti kPinIdBit0 & kPinIdBit1 menjadi:
-constexpr uint8_t kPinIdBit0 = PB12;  // pull-up internal; jumper ke GND = bit 1
-constexpr uint8_t kPinIdBit1 = PB13;
-    
-    // Tambahkan pin I2C2 AS5600:
-constexpr uint32_t kAs5600Sda = PB11;
-constexpr uint32_t kAs5600Scl = PB10;
-    
-    // Tambahkan skala encoder drive (TBD: ukur fisik jumlah tick 4x per 1 putaran roda):
-constexpr float kDriveTicksPerRev = 1000.0f;
+// ================= OPSI SENSOR STEERING =================
+// AS5600 + reed : homing ke reed saat boot, lalu steering pakai AS5600
+// AS5600 saja   : tanpa gerak homing, nol = kSteerZeroDeg
+// reed saja     : roda diluruskan ke reed saat boot, lalu steering MATI
+// keduanya mati : steering MATI (hanya drive)
+constexpr bool kUseAs5600 = true;
+constexpr bool kUseReed = true;
 
-// --- Pin UART ke Teensy (Serial1 remap PB7/PB6) ---
+// --- UART dari Teensy (Serial1 remap PB7/PB6) ---
 constexpr uint32_t kUartRxPin = PB7;
 constexpr uint32_t kUartTxPin = PB6;
-constexpr uint32_t kUartBaud = 115200;  // naikkan ke 460800 setelah kabel teruji
 
-// --- Pin Driver Motor BTS7960 (sesuai wiring robot) ---
+// --- AS5600 (I2C2) ---
+constexpr uint32_t kAs5600Sda = PB11;
+constexpr uint32_t kAs5600Scl = PB10;
+
+// --- Reed switch homing ---
+constexpr uint32_t kReedSwitchPin = PA8;
+// NC ke GND dengan pull-up: normal LOW, kena magnet HIGH. Cek di Serial.
+constexpr int kReedActiveLevel = HIGH;
+// Sudut roda (derajat, +CCW) pada tepi reed. 0 = reed tepat di posisi lurus.
+constexpr float kReedOffsetDeg = 0.0f;
+constexpr float kHomingPwm = 130.0f;  // tanda menentukan arah cari
+constexpr uint32_t kHomingTimeoutMs = 5000;
+
+// Dipakai hanya jika kUseReed = false: sudut mentah AS5600 saat roda lurus.
+// Beda antar modul diisi lewat kSteerTrimDeg di master.
+constexpr float kSteerZeroDeg = 0.0f;
+
+// --- Motor BTS7960 ---
 constexpr uint8_t kSteerRpwm = PA6;
 constexpr uint8_t kSteerLpwm = PB1;
 constexpr uint8_t kDriveRpwm = PA7;  // IN_A
 constexpr uint8_t kDriveLpwm = PB0;  // IN_B
 
-// --- Encoder drive kuadratur (didekode lewat interrupt, bukan timer) ---
-// Jika tanda kecepatan terbalik terhadap arah motor, tukar A dan B di sini
-constexpr uint32_t kDriveEncA = PB14;
-constexpr uint32_t kDriveEncB = PB15;
+// --- Arah (+1 atau -1) ---
+constexpr float kSensorSign = 1.0f;      // +sudut sensor = CCW dilihat dari atas
+constexpr float kSteerMotorSign = 1.0f;  // balik jika steering berputar terus
+constexpr float kDriveMotorSign = 1.0f;
 
-// Reed switch homing (NC). Belum dipakai: sudut steering dari AS5600.
-// Jangan dipakai sebagai output.
-constexpr uint32_t kReedSwitchPin = PA8;
+// --- Kontrol steering (PWM per derajat) ---
+constexpr float kSteerKp = 5.0f;
+constexpr float kSteerDeadbandDeg = 2.0f;
+constexpr float kSteerMinPwm = 0.0f;  // naikkan (mis. 130) jika berhenti sebelum target
 
-// --- Parameter Fisik & Kontrol (TBD: isi setelah kalibrasi fisik) ---
-constexpr float kWheelDiameterM = 0.0985f;
-constexpr float kMaxWheelMps = 2.5f;
-constexpr float kSteerKp = 180.0f;
-constexpr float kSteerKi = 0.0f;
-constexpr float kSteerKd = 2.0f;
-
-struct PerModuleParams {
-  float as5600_zero_rad;  // offset nol saat roda menghadap +x
-  float steer_dir;        // +1.0 atau -1.0 agar +angle = CCW
-  float drive_dir;        // +1.0 atau -1.0 agar +speed = maju (+x)
-};
-
-// Indeks 0 = Modul 1, 1 = Modul 2, 2 = Modul 3
-constexpr PerModuleParams kModules[3] = {
-    {0.0f, 1.0f, 1.0f},  // Modul 1 (TBD)
-    {0.0f, 1.0f, 1.0f},  // Modul 2 (TBD)
-    {0.0f, 1.0f, 1.0f},  // Modul 3 (TBD)
-};
-
-inline uint8_t read_module_id() {
-  pinMode(kPinIdBit0, INPUT_PULLUP);
-  pinMode(kPinIdBit1, INPUT_PULLUP);
-  const uint8_t b0 = (digitalRead(kPinIdBit0) == LOW) ? 1 : 0;
-  const uint8_t b1 = (digitalRead(kPinIdBit1) == LOW) ? 1 : 0;
-  const uint8_t id = static_cast<uint8_t>((b1 << 1) | b0);
-  return (id < 3) ? id : 0;
-}
+// Pengaman: error > ini selama waktu ini -> motor mati sampai reset (0 = mati)
+constexpr float kGuardErrorDeg = 40.0f;
+constexpr uint32_t kGuardTimeMs = 1500;
 
 }  // namespace slave_cfg

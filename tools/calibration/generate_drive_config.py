@@ -27,7 +27,7 @@ STM32_ROLES = tuple(STM32_FIXED) + ("id_bit0", "id_bit1", "drive_encoder_a", "dr
 
 TEENSY_PWM = set(range(0, 16)) | {18, 19, 22, 23, 24, 25, 28, 29, 33, 36, 37}
 TEENSY_UART_PINS = {"Serial3": (14, 15), "Serial4": (16, 17), "Serial5": (20, 21)}
-MODULE_UARTS = ["Serial5", "Serial4", "Serial3"]
+MODULE_UARTS = ["Serial5", "Serial3", "Serial4"]
 
 SIGNS = ("steer_sensor_sign", "steer_motor_sign", "drive_encoder_sign", "drive_motor_sign")
 LIMITS = ("max_vx_mps", "max_vy_mps", "max_wz_radps", "max_wheel_mps")

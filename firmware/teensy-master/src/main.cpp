@@ -2,12 +2,13 @@
 #include <USBHost_t36.h>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 
 #include <tr/gripper_fsm.hpp>
 #include <tr/kinematics.hpp>
-#include <tr/link_safety.hpp>
 #include <tr/odometry.hpp>
-#include <tr/protocol.hpp>
+#include <tr/simple_link.hpp>
+#include <tr/steering.hpp>
 
 #include "gripper_adapter.hpp"
 #include "master_config.hpp"
@@ -17,28 +18,19 @@
 
 namespace {
 
-// Set false sementara hanya jika sedang uji bench 1 modul saja
-constexpr bool kRequireAllModulesOnline = true;
-constexpr uint8_t kFbHomedBit = 0x80;
-constexpr uint8_t kFbFaultMask = 0x7F;
-
 // --- USB Host Joystick ---
 USBHost g_usb;
 USBHub g_hub1(g_usb);
 USBHIDParser g_hid1(g_usb);
 JoystickController g_joy(g_usb);
 
-// --- 3 UART ke Modul STM32 (Indeks 0..2 -> module_id 1..3) ---
-HardwareSerial* const kModulePorts[3] = {&Serial5, &Serial4, &Serial3};
+// --- 3 UART ke Modul STM32: depan, belakang kiri, belakang kanan ---
+HardwareSerial* const kModulePorts[3] = {&Serial5, &Serial3, &Serial4};
 
-// --- Domain & Protokol Swerve ---
+// --- Domain Swerve ---
 tr::SwerveKinematics3 g_kinematics(master_cfg::kModuleGeom);
-tr::StreamParser g_parsers[3];
-tr::Packet g_feedback[3]{};
-bool g_has_fb[3] = {false, false, false};
-uint32_t g_last_fb_ms[3] = {0, 0, 0};
-uint32_t g_tx_seq[3] = {0, 0, 0};
-uint32_t g_session_id = 1;
+// Tanpa feedback modul: optimasi sudut memakai perintah terakhir
+float g_last_steer_rad[3] = {0.0f, 0.0f, 0.0f};
 
 // --- Gripper Motor & Stub Lift ---
 master_hw::MotorGripperAdapter g_gripper_hw({
@@ -53,12 +45,14 @@ tr::GripperFsm g_gripper_fsm(g_gripper_hw, g_lift_fb);
 
 // --- State Keselamatan & Input ---
 bool g_estop_latched = true;  // mulai latched sampai re-arm eksplisit
-tr::DriveArming g_arming;
 #ifdef TR_ENABLE_MICROROS
+// Tidak ada feedback pada komunikasi satu arah: /wheel/odom tidak dikirim
 master_hw::RosBridge g_ros;
 tr::WheelOdometry g_odom;
-constexpr uint32_t kOdomMaxFeedbackAgeMs = 50;  // ICD: data modul basi
 #endif
+bool g_joy_reported = false;  // sudah ada laporan axis sejak tersambung
+bool g_neutral_seen = false;  // stick sempat netral sejak tersambung
+int g_speed_level = master_cfg::kDefaultSpeedLevel;
 uint32_t g_prev_buttons = 0;
 
 bool edge_pressed(uint32_t now_btns, uint32_t prev_btns, uint32_t mask) {
@@ -78,75 +72,38 @@ float normalize_axis(int raw) {
   return sign * norm;
 }
 
-void poll_module_feedback(uint32_t now_ms) {
-  tr::Packet pkt{};
-  for (int i = 0; i < 3; ++i) {
-    const uint8_t expected_id = static_cast<uint8_t>(i + 1);
-    while (kModulePorts[i]->available() > 0) {
-      const uint8_t b = static_cast<uint8_t>(kModulePorts[i]->read());
-      if (g_parsers[i].feed(b, pkt)) {
-        if (pkt.type == tr::MsgType::kModuleFeedback &&
-            pkt.module_id == expected_id &&
-            pkt.session == g_session_id) {
-          g_feedback[i] = pkt;
-          g_has_fb[i] = true;
-          g_last_fb_ms[i] = now_ms;
-        }
-      }
-    }
-  }
+void send_module_cmd(int idx, const tr::simple::DriveCmd& cmd) {
+  uint8_t frame[tr::simple::kFrameSize];
+  tr::simple::encode(cmd, frame);
+  kModulePorts[idx]->write(frame, sizeof(frame));
 }
 
-bool are_modules_healthy(uint32_t now_ms) {
-  if (!kRequireAllModulesOnline) {
-    return true;
-  }
-  for (int i = 0; i < 3; ++i) {
-    if (!g_has_fb[i]) return false;
-    if ((now_ms - g_last_fb_ms[i]) > tr::kWatchdogTimeoutMs) return false;
-    const bool homed = (g_feedback[i].flags & kFbHomedBit) != 0;
-    const uint8_t fault = g_feedback[i].flags & kFbFaultMask;
-    if (!homed || fault != tr::kFaultNone) return false;
-  }
-  return true;
-}
+#ifndef TR_ENABLE_MICROROS
+// Status 5 Hz ke Serial Monitor; dilewati jika buffer USB penuh
+void print_status(uint32_t now_ms, bool estop, bool joy, bool driving,
+                  uint32_t buttons, const tr::simple::DriveCmd (&cmd)[3]) {
+  static uint32_t last_ms = 0;
+  if ((now_ms - last_ms) < 200) return;
+  last_ms = now_ms;
 
-#ifdef TR_ENABLE_MICROROS
-// Odometri hanya dari tiga modul yang segar dan homed; tidak ada data karangan
-bool update_odometry(uint32_t now_ms) {
-  tr::ModuleTarget meas[3]{};
-  bool valid = true;
-  for (int i = 0; i < 3; ++i) {
-    valid = valid && g_has_fb[i] &&
-            (now_ms - g_last_fb_ms[i]) <= kOdomMaxFeedbackAgeMs &&
-            (g_feedback[i].flags & kFbHomedBit) != 0;
-    meas[i].steer_rad = g_feedback[i].steer_rad;
-    meas[i].speed_mps = g_feedback[i].drive_mps;
+  char buf[200];
+  const int len = snprintf(
+      buf, sizeof(buf),
+      "estop=%d joy=%d kirim=%d level=%d tombol=0x%lX | M1 %.0f/%.0f "
+      "M2 %.0f/%.0f M3 %.0f/%.0f\n",
+      estop, joy, driving, g_speed_level, static_cast<unsigned long>(buttons),
+      static_cast<double>(cmd[0].angle_deg),
+      static_cast<double>(cmd[0].speed_pwm),
+      static_cast<double>(cmd[1].angle_deg),
+      static_cast<double>(cmd[1].speed_pwm),
+      static_cast<double>(cmd[2].angle_deg),
+      static_cast<double>(cmd[2].speed_pwm));
+  if (len > 0 && len < static_cast<int>(sizeof(buf)) &&
+      Serial.availableForWrite() >= len) {
+    Serial.write(reinterpret_cast<const uint8_t*>(buf), len);
   }
-  tr::Twist2D twist{};
-  valid = valid && g_kinematics.forward(meas, twist);
-  return g_odom.update(micros(), valid, twist);
 }
 #endif
-
-void send_module_cmd(int idx, const tr::ModuleTarget& target, uint8_t flags,
-                     uint32_t now_ms) {
-  tr::Packet pkt{};
-  pkt.type = tr::MsgType::kModuleCommand;
-  pkt.module_id = static_cast<uint8_t>(idx + 1);
-  pkt.flags = flags;
-  pkt.session = g_session_id;
-  pkt.seq = ++g_tx_seq[idx];
-  pkt.time_ms = now_ms;
-  pkt.steer_rad = target.steer_rad;
-  pkt.drive_mps = target.speed_mps;
-  pkt.drive_ticks = 0;
-
-  tr::EncodedFrame wire{};
-  if (tr::encode_packet(pkt, wire)) {
-    kModulePorts[idx]->write(wire.bytes, wire.size);
-  }
-}
 
 }  // namespace
 
@@ -155,11 +112,8 @@ void setup() {
   pinMode(master_cfg::kPinEstopSense, INPUT_PULLUP);
   g_gripper_hw.begin();
 
-  // Pastikan session_id selalu != 0
-  g_session_id = micros() | 1u;
-
   for (int i = 0; i < 3; ++i) {
-    kModulePorts[i]->begin(master_cfg::kUartBaud);
+    kModulePorts[i]->begin(tr::simple::kBaud);
   }
 
   g_usb.begin();
@@ -172,8 +126,6 @@ void loop() {
   g_usb.Task();
   const uint32_t now_ms = millis();
   const uint32_t now_us = micros();
-
-  poll_module_feedback(now_ms);
 
   // Loop kendali utama 100 Hz (10000 us)
   static uint32_t last_ctrl_us = 0;
@@ -195,7 +147,15 @@ void loop() {
   uint32_t buttons = 0;
   bool rearm_pressed = false;
 
-  if (joy_connected) {
+  // Sebelum laporan pertama, axis bernilai 0 (terbaca defleksi penuh)
+  if (!joy_connected) {
+    g_joy_reported = false;
+    g_neutral_seen = false;
+  } else if (g_joy.available()) {
+    g_joy_reported = true;
+  }
+
+  if (joy_connected && g_joy_reported) {
     // REP-103: stick atas (-Y) = +vx, stick kiri (-X) = +vy, stick kanan kiri = +wz (CCW)
     const float nx = -normalize_axis(g_joy.getAxis(master_cfg::kAxisLy));
     const float ny = -normalize_axis(g_joy.getAxis(master_cfg::kAxisLx));
@@ -206,20 +166,19 @@ void loop() {
     twist.wz = nw * master_cfg::kMaxWzRadps;
 
     stick_neutral = (nx == 0.0f && ny == 0.0f && nw == 0.0f);
+    if (stick_neutral) g_neutral_seen = true;
     buttons = g_joy.getButtons();
     rearm_pressed =
         edge_pressed(buttons, g_prev_buttons, master_cfg::kBtnRearmMask);
+    if (edge_pressed(buttons, g_prev_buttons, master_cfg::kBtnSpeedMask)) {
+      g_speed_level = (g_speed_level % 3) + 1;
+    }
   }
 
-  // 3. Prosedur Re-Arm: E-Stop lepas + stick netral + tombol re-arm ditekan
+  // 3. Re-arm hanya untuk gripper: E-Stop lepas + stick netral + tombol re-arm
   if (g_estop_latched && !estop_active && stick_neutral && rearm_pressed) {
     g_estop_latched = false;
   }
-
-  // Izin gerak: hilang saat E-Stop atau modul tidak sehat, pulih lewat re-arm
-  const bool modules_ok = are_modules_healthy(now_ms);
-  g_arming.update(now_ms,
-                  {estop_active, modules_ok, stick_neutral, rearm_pressed});
 
   // 4. Kontrol Gripper
   if (g_estop_latched) {
@@ -274,38 +233,31 @@ void loop() {
     twist.wz *= master_cfg::kUnsafeCarrySpeedScale;
   }
 
-  // 6. Hitung kinematika invers & kirim ke 3 modul STM32
-  const float current_steer[3] = {
-      g_feedback[0].steer_rad,
-      g_feedback[1].steer_rad,
-      g_feedback[2].steer_rad,
-  };
+  // 6. Kinematika invers & kirim ke 3 modul (satu arah, tanpa menunggu modul)
+  // Tidak mengirim = modul berhenti sendiri setelah kCmdTimeoutMs
+  const bool driving =
+      joy_connected && g_joy_reported && g_neutral_seen && !estop_active;
 
-  tr::ModuleTarget targets[3]{};
-  uint8_t cmd_flags = tr::kCmdNone;
-
-  if (g_arming.motion_allowed() && joy_connected) {
-    g_kinematics.inverse(twist, current_steer, targets, master_cfg::kMaxWheelMps);
-    cmd_flags = tr::kCmdEnable;
-  } else {
-    // Aman: drive = 0, steering hold sudut terakhir
+  tr::simple::DriveCmd cmd[3]{};
+  if (driving) {
+    tr::ModuleTarget targets[3]{};
+    g_kinematics.inverse(twist, g_last_steer_rad, targets,
+                         master_cfg::kMaxWheelMps);
+    const float pwm_per_mps =
+        (255.0f * g_speed_level / 3.0f) / master_cfg::kMaxWheelMps;
     for (int i = 0; i < 3; ++i) {
-      targets[i].speed_mps = 0.0f;
-      targets[i].steer_rad = current_steer[i];
+      g_last_steer_rad[i] = targets[i].steer_rad;
+      cmd[i].angle_deg = tr::wrap_deg(targets[i].steer_rad * 180.0f / tr::kPi +
+                                      master_cfg::kSteerTrimDeg[i]);
+      cmd[i].speed_pwm = targets[i].speed_mps * pwm_per_mps;
+      send_module_cmd(i, cmd[i]);
     }
-    if (g_arming.send_clear_fault()) {
-      cmd_flags = tr::kCmdClearFault;
-    }
-  }
-
-  for (int i = 0; i < 3; ++i) {
-    send_module_cmd(i, targets[i], cmd_flags, now_ms);
   }
 
 #ifdef TR_ENABLE_MICROROS
-  // Setelah perintah modul terkirim, agar jalur manual didahulukan
-  const bool odom_valid = update_odometry(now_ms);
-  g_ros.spin(now_ms, g_arming.motion_allowed(), estop_active,
-             joy_connected && !stick_neutral, g_odom, odom_valid);
+  g_ros.spin(now_ms, driving && !stick_neutral, estop_active,
+             joy_connected && !stick_neutral, g_odom, false);
+#else
+  print_status(now_ms, estop_active, joy_connected, driving, buttons, cmd);
 #endif
 }

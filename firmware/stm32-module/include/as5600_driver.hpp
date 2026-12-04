@@ -3,7 +3,6 @@
 #include <Arduino.h>
 #include <Wire.h>
 #include <cstdint>
-#include <tr/kinematics.hpp>
 
 namespace slave_hw {
 
@@ -16,25 +15,33 @@ class As5600Driver {
     wire_.setClock(400000);
   }
 
-  // Return true jika I2C sehat; out_rad berada di [-pi, pi]
-  bool read_angle_rad(float zero_offset_rad, float sign, float& out_rad) {
-    wire_.beginTransmission(kAddr);
-    wire_.write(kRegRawAngle);
-    if (wire_.endTransmission(false) != 0) return false;
-    if (wire_.requestFrom(kAddr, static_cast<uint8_t>(2)) != 2) return false;
-
-    const uint8_t hi = wire_.read();
-    const uint8_t lo = wire_.read();
-    const uint16_t raw = static_cast<uint16_t>(((hi & 0x0F) << 8) | lo);
-
-    const float rad = (static_cast<float>(raw) * (2.0f * tr::kPi) / 4096.0f) -
-                      zero_offset_rad;
-    out_rad = tr::wrap_angle(rad * sign);
+  // Sudut mentah 0..360 derajat; false jika I2C gagal
+  bool read_raw_deg(float& out_deg) {
+    uint8_t buf[2];
+    if (!read_regs(kRegRawAngle, buf, 2)) return false;
+    const uint16_t raw = static_cast<uint16_t>(((buf[0] & 0x0F) << 8) | buf[1]);
+    out_deg = static_cast<float>(raw) * (360.0f / 4096.0f);
     return true;
   }
 
+  // Bit MD register STATUS
+  bool magnet_detected() {
+    uint8_t status = 0;
+    return read_regs(kRegStatus, &status, 1) && (status & 0x20) != 0;
+  }
+
  private:
+  bool read_regs(uint8_t reg, uint8_t* out, uint8_t n) {
+    wire_.beginTransmission(kAddr);
+    wire_.write(reg);
+    if (wire_.endTransmission(false) != 0) return false;
+    if (wire_.requestFrom(kAddr, n) != n) return false;
+    for (uint8_t i = 0; i < n; ++i) out[i] = wire_.read();
+    return true;
+  }
+
   static constexpr uint8_t kAddr = 0x36;
+  static constexpr uint8_t kRegStatus = 0x0B;
   static constexpr uint8_t kRegRawAngle = 0x0C;
   TwoWire wire_;
 };

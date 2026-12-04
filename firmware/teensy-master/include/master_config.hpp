@@ -6,8 +6,12 @@
 
 namespace master_cfg {
 
-// --- UART ke 3 Modul STM32 (sama dengan slave_cfg::kUartBaud) ---
-constexpr uint32_t kUartBaud = 115200;
+// --- UART ke 3 Modul STM32 ---
+// Satu arah (Teensy TX -> STM32 PB7), baud di tr/simple_link.hpp.
+// Urutan: modul 1 depan = Serial5, 2 belakang kiri = Serial3, 3 belakang kanan = Serial4
+
+// Koreksi nol steering per modul (derajat, +CCW), ditambahkan ke setiap target
+constexpr float kSteerTrimDeg[3] = {0.0f, 0.0f, 0.0f};
 
 // --- Pin E-Stop Sense (read-only; E-Stop fisik tetap memutus daya aktuator) ---
 constexpr uint8_t kPinEstopSense = 2;       // TBD: sesuaikan wiring final
@@ -24,8 +28,14 @@ constexpr uint32_t kBtnRearmMask = 0x200;   // contoh tombol START (TBD: sesuaik
 // --- Batas Kecepatan Manual ---
 constexpr float kMaxVxMps = 1.5f;
 constexpr float kMaxVyMps = 1.5f;
-constexpr float kMaxWzRadps = 2.5f;
-constexpr float kMaxWheelMps = 2.5f;
+// 6 rad/s x radius 0.25 m = 1.5 m/s: rotasi penuh memakai PWM penuh
+constexpr float kMaxWzRadps = 6.0f;
+// Roda di kMaxWheelMps = PWM 255 pada level kecepatan tertinggi
+constexpr float kMaxWheelMps = 1.5f;
+
+// Level kecepatan 1..3 (PWM maks 85/170/255), diganti dengan tombol L1
+constexpr uint32_t kBtnSpeedMask = 0x10;
+constexpr int kDefaultSpeedLevel = 2;
 
 // --- Pin Driver Motor Gripper (BTS7960 / H-Bridge) ---
 // TBD: sesuaikan dengan pin PWM bebas di Teensy 4.1

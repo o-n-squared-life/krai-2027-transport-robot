@@ -7,7 +7,7 @@ synthetic: false
 
 teensy:
   verified: false
-  module_uarts: [Serial5, Serial4, Serial3]
+  module_uarts: [Serial5, Serial3, Serial4]
   estop_pin: 2
   gripper_rpwm_pin: 3
   gripper_lpwm_pin: 4
