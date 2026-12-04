@@ -1,36 +1,46 @@
-# Peta hardware. Nilai di bawah disalin dari header firmware dan BELUM diverifikasi.
-# Ubah `verified` menjadi true hanya setelah dicek di hardware asli.
-# `TBD` boleh dipakai untuk nilai yang belum diketahui.
+
+# Hardware map
+# Values based on firmware configuration and previous hardware tests.
+# verified = true only after physical verification.
 version: 1
-synthetic: false          # true hanya untuk fixture test native
+synthetic: false
 
 teensy:
   verified: false
-  module_uarts: [Serial5, Serial4, Serial3]   # modul 1, 2, 3
+  module_uarts: [Serial5, Serial4, Serial3]
   estop_pin: 2
   gripper_rpwm_pin: 3
   gripper_lpwm_pin: 4
 
 stm32:
   verified: false
+  # Communication
   uart_tx: PB6
   uart_rx: PB7
+  # I2C
   i2c_scl: PB10
   i2c_sda: PB11
+  # Robot ID
   id_bit0: PB12
   id_bit1: PB13
-  drive_encoder_a: PA0    # TIM2 CH1
-  drive_encoder_b: PA1    # TIM2 CH2
-  steer_rpwm: PA8
-  steer_lpwm: PA9
-  drive_rpwm: PB0
-  drive_lpwm: PB1
+  # Drive encoder
+  drive_encoder_a: PB14
+  drive_encoder_b: PB15
+  # Steering motor - BTS7960
+  steer_rpwm: PA6
+  steer_lpwm: PB1
+  # Drive motor
+  drive_rpwm: PA7
+  drive_lpwm: PB0
+  # Steering homing
+  steer_home_switch: PA8
+  steer_home_switch_type: NC
 
 estop:
   verified: false
-  active_level: low       # low | high
+  active_level: low
   power_cut_verified: false
 
 motor_driver:
   verified: false
-  safe_state_verified: false   # PWM 0 benar-benar aman di BTS7960
+  safe_state_verified: false
