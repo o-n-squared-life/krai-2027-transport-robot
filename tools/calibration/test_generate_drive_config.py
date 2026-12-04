@@ -45,8 +45,9 @@ class GeneratorTest(unittest.TestCase):
     def test_conflicts_and_bad_values_rejected(self):
         cases = [
             ("boards", ("stm32", "steer_rpwm"), "PB0"),      # pin ganda
-            ("boards", ("stm32", "steer_rpwm"), "PA2"),      # TIM2 = encoder
+            ("boards", ("stm32", "steer_rpwm"), "PA4"),      # tanpa channel timer
             ("boards", ("stm32", "drive_rpwm"), "PB14"),     # tanpa timer
+            ("boards", ("stm32", "drive_encoder_a"), "PA15"), # garis EXTI sama dengan PB15
             ("boards", ("stm32", "i2c_scl"), "PB8"),
             ("boards", ("teensy", "estop_pin"), 15),         # bentrok Serial3
             ("boards", ("teensy", "gripper_rpwm_pin"), 17),
