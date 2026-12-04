@@ -32,6 +32,8 @@ constexpr int kReedActiveLevel = HIGH;
 constexpr float kReedOffsetDeg = 0.0f;
 constexpr float kHomingPwm = 130.0f;  // tanda menentukan arah cari
 constexpr uint32_t kHomingTimeoutMs = 5000;
+constexpr float kHomingMaxTravelDeg = 360.0f;
+static_assert(kHomingMaxTravelDeg > 0.0f && kHomingMaxTravelDeg <= 360.0f);
 
 // Dipakai hanya jika kUseReed = false: sudut mentah AS5600 saat roda lurus.
 // Beda antar modul diisi lewat kSteerTrimDeg di master.
