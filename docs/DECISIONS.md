@@ -119,3 +119,18 @@ Tujuan dokumen ini adalah menjaga konsistensi desain lintas sesi pengembangan: *
 * **Alasan**: Menghemat waktu tempuh koridor panjang di match 180 detik dan meminimalkan risiko proyeksi sudut robot melanggar garis batas Level 1 ($x = 2500\text{ mm}$ sisi Merah) saat bermanuver di ruang sempit $1000 \times 1000\text{ mm}$.
 
 * **Konsekuensi bagi Agent**: Profil lintasan Nav2 MPPI Omni pada segmen Ramp dan Transfer Area wajib mengunci orientasi (*heading*) konstan tanpa manuver putar di tempat.
+
+## ADR-010: Vision Hanya Meminta Aksi, Teensy yang Memutuskan
+
+* **Status**: `DIUSULKAN` (belum `LOCKED`)
+
+* **Konteks**: Paket persepsi `vision_swerve` sudah ada dan hanya menerbitkan hasil deteksi. Vision akan dipakai untuk memicu pengambilan blok. Saat pengembangan memakai laptop, nantinya mini PC onboard.
+
+* **Keputusan**: Node vision/trigger hanya mengirim *permintaan* (`/tr/gripper/cmd`, dan `/cmd_vel` pelan untuk alignment). FSM serta interlock di Teensy tetap penentu akhir (ADR-007). Vision hanya boleh memulai pengambilan blok: **tidak boleh** melepas objek dan tidak boleh menjalankan serah terima Mustika. Jalur manual tetap bekerja tanpa komputer vision (ADR-001).
+
+* **Alasan**: Salah deteksi atau koneksi putus tidak boleh langsung menggerakkan mekanisme atau melanggar batas bawa.
+
+* **KEPUTUSAN DIPERLUKAN**:
+  1. Operator menahan tombol izin (usulan) atau otomatis penuh.
+  2. Komputer vision: laptop lalu mini PC (usulan), atau Raspberry Pi. Rencana awal menyebut "Raspberry Pi 1"; bila yang dimaksud model Pi 1, kemampuannya perlu diukur lebih dulu karena `vision_swerve` ditargetkan untuk Pi 3.
+  3. Aktuator gripper: dokumen menyebut solenoid/pneumatik (ADR-005), firmware saat ini menggerakkan motor.

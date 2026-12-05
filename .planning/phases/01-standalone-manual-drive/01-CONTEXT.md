@@ -68,7 +68,7 @@ The workspace has a directory scaffold and reference documents. No PlatformIO ma
 
 | Source tickets in backlog order | Applicable Phase 1 criteria |
 |---|---|
-| T0.1, T0.2 | REP-103 and native kinematic round-trip error below 1e-4. The extended 180° reversal behavior is scoped to Phase 3. |
+| T0.1, T0.2 | REP-103 and native kinematic round-trip error below 1e-4. The extended 180° reversal behavior is scoped to Phase 4. |
 | T0.3, T0.4 | Confirm module-to-UART order and measured geometry. Build both endpoints against a single binary schema. |
 | T1.1, T1.2 | Validate absolute acquisition, bounded I2C timeout/recovery, hybrid and AS5600-only steering, and signed drive encoder scaling. |
 | T1.3, T1.4 | Closed-loop velocity and 100–150 ms watchdog behavior, timestamped feedback, cumulative ticks, status flags and master-side staleness. Ramp brake verification belongs to field acceptance. |
@@ -79,6 +79,6 @@ The workspace has a directory scaffold and reference documents. No PlatformIO ma
 <deferred>
 ## Later Phases
 
-Gripper and Retry are Phase 2. Field-centric assists and odometry are Phase 3. Ramp tracking and field fences are Phase 4. ROS 2 integration is Phase 5. Web Serial tuning, logging and final match acceptance are Phase 6.
+Gripper and Retry are Phase 2. Field-centric assists and odometry are Phase 4. Ramp tracking and field fences are Phase 5. ROS 2 integration is Phase 6. Web Serial tuning, logging and final match acceptance are Phase 7.
 
 </deferred>

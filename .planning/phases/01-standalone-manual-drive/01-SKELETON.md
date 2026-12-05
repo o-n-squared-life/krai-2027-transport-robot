@@ -39,4 +39,4 @@ One synthetic forward gamepad report produces positive signed wheel commands thr
 | Research | Toolchain/cache, fixed endpoints, owner boundaries, verified mappings, timing and staged evidence. | 01-01 through 01-04 |
 | Research | USB report freshness, separate liveness clocks, and STM32 timer mode/rollover. | 01-02 through 01-04 |
 
-Carry control begins in Phase 2. Field-centric assistance and odometry begin in Phase 3, followed by on-robot route tracking, detachable ROS 2 and the pit workflows.
+Carry control begins in Phase 2. Field-centric assistance and odometry begin in Phase 4, followed by on-robot route tracking, detachable ROS 2 and the pit workflows.

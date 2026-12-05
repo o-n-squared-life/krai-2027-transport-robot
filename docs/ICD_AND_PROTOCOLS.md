@@ -132,6 +132,25 @@ Pemilihan *Quality of Service* (QoS) wajib konsisten agar tidak terjadi ketidakc
 
 ---
 
+### 3.4 Kontrak Vision & Auto-Grip (Usulan, ADR-010)
+
+Alur: `kamera -> vision_node -> node trigger -> /tr/gripper/cmd -> Teensy (cek syarat) -> FSM gripper`.
+
+| Topik (dari `vision_swerve`) | Tipe | Isi |
+| :--- | :--- | :--- |
+| `vision/detections` | `vision_msgs/msg/Detection2DArray` | Objek, kelas `MERAH`/`BIRU`/`SKYBLOCK`, skor, `track_id` |
+| `vision/target_point` | `geometry_msgs/msg/PointStamped` | Target prioritas di bidang lantai; hanya bila kalibrasi lengkap |
+| `vision/target_distance` | `std_msgs/msg/Float32` | Jarak target (cm); hanya bila estimasi jarak aktif |
+| `vision/status` | `std_msgs/msg/String` | JSON status, termasuk `camera_ok` |
+
+**Syarat node trigger sebelum meminta pengambilan**: target stabil beberapa frame dengan `track_id` sama, di tengah dan dalam jangkauan, data segar, chassis diam, satu permintaan per target. Ambang angka: **TBD**.
+
+**Syarat di Teensy**: perintah asal vision harus dapat dibedakan dari perintah operator; E-Stop tidak aktif; FSM dan interlock inventaris mengizinkan; izin operator terpenuhi (tombol: **TBD**). Hanya aksi ambil blok yang diterima dari vision. `/cmd_vel` mengikuti Bagian 5.
+
+**Status implementasi**: firmware belum menerima `/cmd_vel` maupun `/tr/gripper/cmd`. FSM gripper menganggap pengambilan selesai berdasarkan waktu, tanpa sensor konfirmasi.
+
+---
+
 ## 4. Kontrak Kepemilikan Pohon TF & Fusi Sensor EKF
 
 ### 4.1 Aturan Kepemilikan Transformasi (TF Tree)

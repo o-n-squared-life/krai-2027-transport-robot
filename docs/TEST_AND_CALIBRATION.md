@@ -124,3 +124,12 @@ Lakukan secara berurutan sebelum masuk lapangan dan selama waktu setup $1\text{ 
    * Letakkan TR di dalam Start/Retry Zone ($700 \times 700 \times 700\text{ mm}$) dan pastikan tidak ada mekanisme keluar proyeksi vertikal.
    * Pastikan laptop/kabel setup telah dilepas sepenuhnya dari lapangan sebelum peluit mulai (Rule 11.8).
    * Tekan *Reset Yaw Zero* dan konfirmasi LED status menunjukkan `IDLE_READY` (hijau stabil), `block_count = 0`, dan `homing_ok = true`.
+
+## 9. Pengujian Vision & Auto-Grip
+
+1. **Rekaman/kamera diam**: ukur deteksi benar, terlewat, dan palsu pada beberapa kondisi cahaya; catat galat jarak, FPS, dan latensi.
+2. **Log-only**: node trigger hanya mencatat "akan trigger"; gripper tidak bergerak.
+3. **Roda terangkat, E-Stop dalam jangkauan**: gripper boleh bergerak. Uji tombol izin dilepas, kamera dicabut, USB host dicabut, data basi, dan target keempat (batas 3 blok).
+4. **Gabungan alignment**: kecepatan rendah; stick harus selalu mengambil alih.
+
+Batas lulus (akurasi, jumlah percobaan tanpa trigger palsu, latensi maksimum): **TBD**, disepakati sebelum uji.

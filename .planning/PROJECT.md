@@ -8,6 +8,8 @@ Greenfield software and firmware for a semi-autonomous three-wheel swerve Transp
 
 The operator can drive and operate the gripper under match interlocks with the laptop physically disconnected.
 
+The laptop-free condition is the end target. An onboard mini PC is planned; development uses a laptop for now.
+
 ## Requirements
 
 ### Validated
@@ -18,6 +20,7 @@ None yet. The workspace is at the planning and scaffolding stage.
 
 - [ ] Standalone Teensy authority, closed-loop module control, and a shared binary UART contract.
 - [ ] Gripper interlocks, manual preemption, Retry, and physical E-Stop status handling.
+- [ ] Vision-assisted block pickup that only requests actions from the Teensy.
 - [ ] Field-centric motion, wheel/IMU odometry, ramp control, and onboard path tracking.
 - [ ] Optional ROS 2 visualization, logging and EKF, plus offline tuning and calibration tools.
 
@@ -26,7 +29,7 @@ See [REQUIREMENTS.md](REQUIREMENTS.md).
 ### Out of Scope
 
 - TR–BR communications in any medium under Rule 11.11.
-- Electrical and mechanical design, prototype migration, automatic flashing, and onboard SBC deployment.
+- Electrical and mechanical design, prototype migration, and automatic flashing. The onboard mini PC is planned (laptop used for now); its hardware selection and mounting are outside the software scope.
 - Production Nav2 MPPI, Frenet tracking, and ToF/LiDAR-dependent localization in v1.
 
 ## Architecture

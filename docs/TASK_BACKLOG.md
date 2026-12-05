@@ -43,6 +43,18 @@ Dokumen ini memecah keseluruhan rencana pengembangan **Navigasi Swerve 3 Roda** 
 | **T2.3** | **FSM Sistem Utama, E-Stop Fisik, Mode Retry & Indikator** | `master/src/main.cpp` | `STATE_MACHINE_AND_FMEA.md`, `OPERATOR_UX.md` | Implementasi `BOOT`, `HOMING_INIT`, `IDLE_READY`, `MANUAL_DRIVE`, `RETRY_HOLD`, `FAILSAFE_STOP`, dan `ESTOP_LATCHED` (dengan wajib *Re-Arm*); pola LED & buzzer mencerminkan jumlah blok, mode, dan *error*. | 
 | **T2.4** | **Odometri Swerve Lokal, Pagar Virtual & SD Card Logger** | `master/lib/odometry/`, `master/src/main.cpp` | `HANDOVER_AND_FIELD_LOGIC.md`, `DEV_SETUP.md` | Perhitungan odometri 3 roda (*forward kinematics* + kompensasi *pitch* Ramp $\cos(9.7^\circ)$), pagar virtual Transfer Area ($x \le 2500\text{ mm}$ Red / $x \ge 8500\text{ mm}$ Blue) berbasis *footprint* dinamis, serta SD card logger non-blocking. | 
 
+## Fase Vision: Pengambilan Berbantuan Vision (Roadmap Phase 3)
+
+*Dikerjakan setelah Fase 2 dan sebelum Fase 3 di bawah. Penomoran fase backlog berbeda dari roadmap. Bagian micro-ROS minimum dari T3.1 ikut dimajukan lewat V.3.*
+
+| ID | Tugas | Ruang Lingkup | Referensi Wajib | Kriteria Selesai (*Acceptance Criteria*) |
+| ----- | ----- | ----- | ----- | ----- |
+| **V.1** | **Jalankan `vision_swerve` dengan Kamera Asli** | repo `vision-swerve-robot` | `ICD_AND_PROTOCOLS.md` | Build di workspace ROS 2 dan berjalan di laptop; FPS dan latensi tercatat; kamera putus dilaporkan. |
+| **V.2** | **Kalibrasi Vision** | `vision_params.yaml` | `TEST_AND_CALIBRATION.md` | HSV, ROI, `focal_length_px`, ukuran lapangan dan posisi kamera terisi; galat jarak diukur dengan meteran. |
+| **V.3** | **Teensy Menerima Permintaan dari Host** | `firmware/teensy-master/` | `ICD_AND_PROTOCOLS.md`, `STATE_MACHINE_AND_FMEA.md` | Subscribe `/tr/gripper/cmd` dan `/cmd_vel` dengan timeout; stick, E-Stop dan putus USB membatalkan; uji unit lulus. |
+| **V.4** | **Node Trigger & Alignment** | `ros2_ws/src/` | `ICD_AND_PROTOCOLS.md`, `OPERATOR_UX.md` | Mode *log-only* dulu; satu permintaan per target; tidak pernah meminta rilis atau serah terima Mustika. |
+| **V.5** | **Uji Bertahap Auto-Grip** | Seluruh sistem | `TEST_AND_CALIBRATION.md` | Lulus uji Bagian 9 pada `TEST_AND_CALIBRATION.md`. |
+
 ## Fase 3: Integrasi micro-ROS & Lokalisasi EKF di Laptop (Distrobox ROS 2 Humble)
 
 *Tujuan: Menghubungkan Teensy ke ROS 2 secara bersih tanpa mengganggu kemandirian jalur joystick.*

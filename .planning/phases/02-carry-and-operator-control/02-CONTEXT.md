@@ -6,7 +6,7 @@
 <domain>
 ## Phase Boundary
 
-Deliver standalone Teensy pickup, carry, release, Mustika handover, Retry and manual arbitration under OPS-01 and GRIP-01 through GRIP-04. Exercise zone and pose permissions with fixtures; do not authorize real release from fixture evidence. Live field pose and fences belong to Phase 4; ROS transport belongs to Phase 5.
+Deliver standalone Teensy pickup, carry, release, Mustika handover, Retry and manual arbitration under OPS-01 and GRIP-01 through GRIP-04. Exercise zone and pose permissions with fixtures; do not authorize real release from fixture evidence. Live field pose and fences belong to Phase 5; ROS transport belongs to Phase 6.
 </domain>
 
 <decisions>
@@ -59,5 +59,5 @@ Lift feedback remains hardware-TBD. Use fresh qualified lift evidence for loaded
 <deferred>
 ## Deferred Ideas
 
-No new scope requested. Live pose/field permissions remain in Phase 4 and ROS 2 transport in Phase 5. Hardware selection and electrical/mechanical design are not decided by this discussion.
+No new scope requested. Live pose/field permissions remain in Phase 5 and ROS 2 transport in Phase 6. Hardware selection and electrical/mechanical design are not decided by this discussion.
 </deferred>

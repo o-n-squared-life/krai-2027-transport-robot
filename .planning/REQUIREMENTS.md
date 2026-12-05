@@ -18,7 +18,7 @@
 - [ ] **MOD-02** — Control measured steering position with wrap-aware PID, feedforward, saturation and anti-windup. Verify shortest angular error, bounded output and recovery from saturation.
 - [ ] **MOD-03** — Control signed wheel speed in m/s using 4× hardware timer quadrature where supported and kS/kV/kA feedforward plus PI. Test velocity reversal, encoder rollover and feedback-loss handling.
 - [ ] **SAFE-01** — Read hardwired E-Stop status, latch the firmware inhibit and require neutral input, cleared faults and deliberate re-arm. The project records independent physical power-cut and retention evidence before physical acceptance.
-- [ ] **DRV-01** — Drive through USBHost_t36, Teensy kinematics and all three modules from a cold boot with no laptop. Test cardinal translations, rotation, combined twists and forward/inverse kinematics round trips in REP-103.
+- [ ] **DRV-01** — Drive through USBHost_t36, Teensy kinematics and all three modules from a cold boot without depending on any host computer (a laptop may be connected during development; the host-free match proof is RULE-01). Test cardinal translations, rotation, combined twists and forward/inverse kinematics round trips in REP-103.
 
 ### Gripper and operator control
 
@@ -28,6 +28,13 @@
 - [ ] **GRIP-03** — Gate Mustika pickup on operator confirmation of the Sanctuary Mandate. Release only when stationary at a legal Transfer Area pose, after the operator sees BR supporting Mustika and holds R1 + Right Action continuously for at least 300 ms. Test early release, stale pose, Retry and host release requests.
 - [ ] **GRIP-04** — Retry cancels navigation and macro work and resets attempt state while preserving held count and grip. Carry inventory, including an occupied/uncertain Mustika grip, continues to enforce interlocks. Pose reset requires confirmation in a Start/Retry Zone.
 - [ ] **RULE-01** — Demonstrate match operation with the laptop detached, visual operator confirmation for handover, and no communication link to BR. Review all command interfaces and verify that none can bypass Teensy interlocks.
+
+### Vision-assisted pickup
+
+- [ ] **VIS-01** — Run vision_swerve with the real camera on the development laptop, later the onboard mini PC. Record calibration and measure detection accuracy, distance error, frame rate and latency against agreed limits.
+- [ ] **VIS-02** — Publish detections and the priority target with timestamps and validity. Publish nothing derived from uncalibrated parameters, and report camera loss.
+- [ ] **VIS-03** — Accept transactional gripper requests and bounded alignment velocity on the Teensy with freshness checks. Manual input, E-Stop, stale data and host loss cancel them. This brings the minimum needed part of ROS-02 forward.
+- [ ] **VIS-04** — A trigger node requests pickup once per tracked target, only when the target is stable, centred, within reach, the chassis is stationary and the operator permit is satisfied. Vision never releases an object and never performs Mustika handover.
 
 ### Motion and localization
 
@@ -66,7 +73,7 @@
 ## v2 Requirements
 
 - Time-parameterized feedforward with Frenet PID or Nav2 MPPI Omni through the existing command boundary.
-- Optional ToF/2D LiDAR localization and onboard SBC deployment using the same host launch interfaces.
+- Optional ToF/2D LiDAR localization.
 
 ## Out of Scope
 
@@ -78,7 +85,7 @@
 |---|---|---|
 | PLAT-01 | Phase 1 | Pending |
 | PLAT-02 | Phase 1 | Pending |
-| PLAT-03 | Phase 6 | Pending |
+| PLAT-03 | Phase 7 | Pending |
 | LINK-01 | Phase 1 | Pending |
 | LINK-02 | Phase 1 | Pending |
 | LINK-03 | Phase 1 | Pending |
@@ -92,25 +99,29 @@
 | GRIP-02 | Phase 2 | Pending |
 | GRIP-03 | Phase 2 | Pending |
 | GRIP-04 | Phase 2 | Pending |
-| RULE-01 | Phase 6 | Pending |
-| DRV-02 | Phase 3 | Pending |
-| DRV-03 | Phase 3 | Pending |
-| DRV-04 | Phase 3 | Pending |
-| ODOM-01 | Phase 3 | Pending |
-| ODOM-02 | Phase 3 | Pending |
-| ODOM-03 | Phase 3 | Pending |
-| NAV-01 | Phase 4 | Pending |
-| NAV-02 | Phase 4 | Pending |
-| NAV-03 | Phase 4 | Pending |
-| NAV-04 | Phase 4 | Pending |
-| NAV-05 | Phase 4 | Pending |
-| NAV-06 | Phase 4 | Pending |
-| ROS-01 | Phase 5 | Pending |
-| ROS-02 | Phase 5 | Pending |
-| ROS-03 | Phase 5 | Pending |
-| TOOL-01 | Phase 6 | Pending |
-| TOOL-02 | Phase 6 | Pending |
-| TOOL-03 | Phase 6 | Pending |
-| TOOL-04 | Phase 6 | Pending |
-| TOOL-05 | Phase 6 | Pending |
-| VER-01 | Phase 6 | Pending |
+| RULE-01 | Phase 7 | Pending |
+| VIS-01 | Phase 3 | Pending |
+| VIS-02 | Phase 3 | Pending |
+| VIS-03 | Phase 3 | Pending |
+| VIS-04 | Phase 3 | Pending |
+| DRV-02 | Phase 4 | Pending |
+| DRV-03 | Phase 4 | Pending |
+| DRV-04 | Phase 4 | Pending |
+| ODOM-01 | Phase 4 | Pending |
+| ODOM-02 | Phase 4 | Pending |
+| ODOM-03 | Phase 4 | Pending |
+| NAV-01 | Phase 5 | Pending |
+| NAV-02 | Phase 5 | Pending |
+| NAV-03 | Phase 5 | Pending |
+| NAV-04 | Phase 5 | Pending |
+| NAV-05 | Phase 5 | Pending |
+| NAV-06 | Phase 5 | Pending |
+| ROS-01 | Phase 6 | Pending |
+| ROS-02 | Phase 6 | Pending |
+| ROS-03 | Phase 6 | Pending |
+| TOOL-01 | Phase 7 | Pending |
+| TOOL-02 | Phase 7 | Pending |
+| TOOL-03 | Phase 7 | Pending |
+| TOOL-04 | Phase 7 | Pending |
+| TOOL-05 | Phase 7 | Pending |
+| VER-01 | Phase 7 | Pending |

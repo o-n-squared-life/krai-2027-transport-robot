@@ -2,16 +2,19 @@
 
 ## Overview
 
-Deliver an end-to-end manual drive slice, add standalone carry and motion assists, then integrate onboard navigation, detachable ROS tooling and pit workflows. Native and simulated checks can run before hardware arrives. A physical gate is BLOCKED wherever necessary hardware evidence is missing.
+Deliver an end-to-end manual drive slice, add standalone carry, then vision-assisted pickup, motion assists, onboard navigation, detachable ROS tooling and pit workflows. Native and simulated checks can run before hardware arrives. A physical gate is BLOCKED wherever necessary hardware evidence is missing.
 
 ## Phases
 
 - [ ] **Phase 1 | Standalone manual drive** — Prove Teensy-to-module driving, independent of the laptop.
 - [ ] **Phase 2 | Carry and operator control** — Pick, carry, release and Retry under local interlocks.
-- [ ] **Phase 3 | Assisted driving and localization** — Add field-centric control and a qualified onboard pose.
-- [ ] **Phase 4 | Onboard field navigation** — Track mirrored routes and protect the ramp and Transfer Area.
-- [ ] **Phase 5 | Detachable ROS 2** — Add host observation, optional EKF and bounded command requests.
-- [ ] **Phase 6 | Pit tooling and match acceptance** — Calibrate, tune, replay and verify the complete system.
+- [ ] **Phase 3 | Vision-assisted pickup** — Detect blocks on the host and request gripper pickup through Teensy interlocks.
+- [ ] **Phase 4 | Assisted driving and localization** — Add field-centric control and a qualified onboard pose.
+- [ ] **Phase 5 | Onboard field navigation** — Track mirrored routes and protect the ramp and Transfer Area.
+- [ ] **Phase 6 | Detachable ROS 2** — Add host observation, optional EKF and bounded command requests.
+- [ ] **Phase 7 | Pit tooling and match acceptance** — Calibrate, tune, replay and verify the complete system.
+
+**Host during development:** a laptop may stay connected for development and monitoring. The target configuration replaces it with an onboard mini PC. The Teensy still drives from the gamepad without either computer; the recorded host-free proof belongs to final match acceptance (Phase 7).
 
 ### Phase 1: Standalone manual drive
 
@@ -28,7 +31,7 @@ Deliver an end-to-end manual drive slice, add standalone carry and motion assist
 1. The same native-tested control logic builds for Teensy and STM32. The STM32 image fits 64 KB flash, and validation identifies unresolved pin mappings and leaves affected outputs disabled.
 2. Three endpoints exchange SI setpoints and timestamped feedback using the shared binary schema. Frame corruption, link loss and reboot tests verify parser recovery and the 100–150 ms watchdog response.
 3. Steering and drive tests cover absolute zeroing, fallback, encoder rollover, saturation and signed velocity feedback. Simulated and measured directions use REP-103 with per-module signs in config.
-4. After software validation, a wheels-up operator check shows gamepad motion without a laptop, E-Stop power cut, and inhibited restart until deliberate re-arm.
+4. After software validation, a wheels-up operator check shows gamepad motion (a laptop may be connected for monitoring), E-Stop power cut, and inhibited restart until deliberate re-arm.
 
 **Plans:** 1/4 plans executed
 
@@ -57,13 +60,34 @@ Deliver an end-to-end manual drive slice, add standalone carry and motion assist
 **Success Criteria** (what must be TRUE):
 
 1. A simulated operator can pick up Earth and Sky Blocks under the three-block cap. Concurrent commands, duplicate transactions, absent or stale lift feedback and uncertain inventory preserve the appropriate interlocks.
-2. Simulated Mustika handover requires a stationary legal pose and a continuous 300 ms operator chord after visual confirmation. Retry preserves physically held objects, resets attempt state and cancels active commands. Validate legal-pose behavior with fixtures here and integrate live pose in Phase 4.
+2. Simulated Mustika handover requires a stationary legal pose and a continuous 300 ms operator chord after visual confirmation. Retry preserves physically held objects, resets attempt state and cancels active commands. Validate legal-pose behavior with fixtures here and integrate live pose in Phase 5.
 3. Manual input preempts onboard or host requests on the next arbitration tick. Gamepad loss stops motion. Neutral input and reconnect cannot silently restart cancelled work.
 4. Operator-run gripper acceptance measures safe carry clearance and verifies feedback, solenoid behavior and load retention on fault or power loss. Missing evidence blocks loaded movement acceptance.
 
 **Plans:** TBD
 
-### Phase 3: Assisted driving and localization
+### Phase 3: Vision-assisted pickup
+
+**Goal:** Use the existing [vision_swerve](https://github.com/o-n-squared-life/vision-swerve-robot) package to find blocks and request gripper pickup, with the Teensy keeping the final decision.
+
+**Mode:** mvp
+
+**Depends on:** Phase 2.
+
+**Requirements:** VIS-01, VIS-02, VIS-03, VIS-04
+
+**Success Criteria** (what must be TRUE):
+
+1. With the real camera and recorded calibration (HSV, field ROI, focal length, camera mount), detection accuracy, distance error, frame rate and latency are measured against agreed limits. Limits are TBD.
+2. The Teensy accepts host gripper requests and slow alignment velocity only while fresh and permitted. Stick input, E-Stop, stale data and USB loss cancel them. Manual drive and manual gripper work without the vision computer.
+3. A vision request can only start a block pickup. It cannot release anything, cannot bypass inventory interlocks and cannot start Mustika handover.
+4. Log-only trials precede actuation; wheels-up actuation precedes combined alignment trials. The false-trigger limit is agreed before the trials (TBD).
+
+**Open decisions:** operator hold-to-permit versus fully automatic trigger; vision computer (laptop, later mini PC, or a Raspberry Pi); gripper actuator type.
+
+**Plans:** TBD
+
+### Phase 4: Assisted driving and localization
 
 **Goal:** Give the operator predictable field-centric assistance and provide navigation with a qualified onboard pose.
 
@@ -81,13 +105,13 @@ Deliver an end-to-end manual drive slice, add standalone carry and motion assist
 
 **Plans:** TBD
 
-### Phase 4: Onboard field navigation
+### Phase 5: Onboard field navigation
 
 **Goal:** Execute host-free semi-auto routes and keep the moving robot and cargo within field limits.
 
 **Mode:** mvp
 
-**Depends on:** Phases 2 and 3.
+**Depends on:** Phases 2 and 4.
 
 **Requirements:** NAV-01, NAV-02, NAV-03, NAV-04, NAV-05, NAV-06
 
@@ -100,13 +124,13 @@ Deliver an end-to-end manual drive slice, add standalone carry and motion assist
 
 **Plans:** TBD
 
-### Phase 5: Detachable ROS 2
+### Phase 6: Detachable ROS 2
 
 **Goal:** Observe and record the robot under Humble and issue authorized host requests without compromising standalone control.
 
 **Mode:** mvp
 
-**Depends on:** Phases 2–4.
+**Depends on:** Phases 2–5.
 
 **Requirements:** ROS-01, ROS-02, ROS-03
 
@@ -118,13 +142,13 @@ Deliver an end-to-end manual drive slice, add standalone carry and motion assist
 
 **Plans:** TBD
 
-### Phase 6: Pit tooling and match acceptance
+### Phase 7: Pit tooling and match acceptance
 
 **Goal:** Give maintainers offline tuning and analysis tools and collect the evidence needed for match use.
 
 **Mode:** mvp
 
-**Depends on:** Phases 1–5.
+**Depends on:** Phases 1–6.
 
 **Requirements:** PLAT-03, RULE-01, TOOL-01, TOOL-02, TOOL-03, TOOL-04, TOOL-05, VER-01
 
@@ -143,7 +167,8 @@ Deliver an end-to-end manual drive slice, add standalone carry and motion assist
 |---|---|---|---|
 | 1. Standalone manual drive | 1/4 | Ready to plan | — |
 | 2. Carry and operator control | 0/TBD | Pending | — |
-| 3. Assisted driving and localization | 0/TBD | Pending | — |
-| 4. Onboard field navigation | 0/TBD | Pending | — |
-| 5. Detachable ROS 2 | 0/TBD | Pending | — |
-| 6. Pit tooling and match acceptance | 0/TBD | Pending | — |
+| 3. Vision-assisted pickup | 0/TBD | Pending | — |
+| 4. Assisted driving and localization | 0/TBD | Pending | — |
+| 5. Onboard field navigation | 0/TBD | Pending | — |
+| 6. Detachable ROS 2 | 0/TBD | Pending | — |
+| 7. Pit tooling and match acceptance | 0/TBD | Pending | — |

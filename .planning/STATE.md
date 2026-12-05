@@ -9,7 +9,7 @@ last_activity: 2026-11-28
 last_activity_desc: Verified four Phase 1 plans; software execution and bench evidence pending.
 state_head: 4f8987ad2f2277423ddeeb63ebae0056be4aba0a
 progress:
-  total_phases: 6
+  total_phases: 7
   completed_phases: 0
   total_plans: 4
   completed_plans: 1
@@ -28,7 +28,7 @@ See [PROJECT.md](PROJECT.md) for architecture and design decisions, and [ROADMAP
 
 ## Current Position
 
-Phase: 1 of 6 (Standalone manual drive)
+Phase: 1 of 7 (Standalone manual drive)
 
 Plan: 0 of 4
 
@@ -41,6 +41,10 @@ Progress: [░░░░░░░░░░] 0%
 ## Catatan 2026-12-03
 
 Rencana 01-02 disesuaikan ke struktur kode yang ada; lihat blok adaptation di 01-02-PLAN.md. Hasil Wave 1 di 01-01-SUMMARY tidak ada di repo, sehingga status "completed" Wave 1 belum bisa dibuktikan dari kode. Rencana 01-03 dan 01-04 masih memakai path lama.
+
+## Catatan 2026-12-05
+
+Roadmap direvisi: Phase 3 baru (vision-assisted pickup); Phase 3-6 lama menjadi 4-7. Laptop dipakai selama pengembangan, targetnya mini PC onboard. Keputusan terbuka: tombol izin atau otomatis penuh, komputer vision (rencana awal pengguna: Raspberry Pi, model perlu dipastikan), dan jenis aktuator gripper.
 
 ## Accumulated Context
 

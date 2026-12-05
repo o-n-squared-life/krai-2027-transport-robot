@@ -26,7 +26,7 @@ The following decisions are carried forward verbatim from [Phase 1 context](01-C
 - Carry forward the proposed COBS, CRC-16, shared SI schema and 120 ms watchdog. Leave exact serialization, frame budgets, timeout tolerances and peripheral choices to research and planning within the approved bounds.
 ## Later Phases
 
-Gripper and Retry are Phase 2. Field-centric assists and odometry are Phase 3. Ramp tracking and field fences are Phase 4. ROS 2 integration is Phase 5. Web Serial tuning, logging and final match acceptance are Phase 6.
+Gripper and Retry are Phase 2. Field-centric assists and odometry are Phase 4. Ramp tracking and field fences are Phase 5. ROS 2 integration is Phase 6. Web Serial tuning, logging and final match acceptance are Phase 7.
 
 </user_constraints>
 
